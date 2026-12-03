@@ -17,7 +17,7 @@ The bot is written so it **never spends gems, diamonds or money** and never pres
 You do not need to use git. After install, one desktop button runs it:
 
 1. Install **Python 3.12 or newer** from [python.org](https://www.python.org/downloads/). On the installer, tick **Add python.exe to PATH**.
-2. Download **[GoldieBot-v3.2.zip](https://github.com/esl02468/last-war-goldie-bot/releases/latest/download/GoldieBot-v3.2.zip)** from [Releases](https://github.com/esl02468/last-war-goldie-bot/releases). Unzip the folder (for example to C:\GoldieBot).
+2. Download **[GoldieBot.zip](https://github.com/esl02468/last-war-goldie-bot/releases/latest/download/GoldieBot.zip)** from [Releases](https://github.com/esl02468/last-war-goldie-bot/releases). That link always points at the latest release (the versioned file GoldieBot-v3.2.zip is also attached). Unzip the folder (for example to C:\GoldieBot).
 3. Double-click **install.cmd**. The first time this takes a few minutes. Wait until it says Done. It puts a **Farm Goldie** shortcut on your desktop.
 4. Start **Last War**, log in, and leave it on the **world map**.
 5. Double-click **Farm Goldie** on your desktop (or click **Farm until empty** in the control panel). One click places the game window at the size and position the bot expects (top-left, 1326 x 831), brings it in front of other apps, closes leftover popups, and farms until your free stamina is used up. Click the same shortcut (or **Stop farming**) to stop.
