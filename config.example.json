@@ -169,6 +169,10 @@
     80,
     80
   ],
+  "client_size": [
+    1326,
+    831
+  ],
   "max_heals": 3,
   "no_progress_heal": 1200,
   "heal_vlm": false,

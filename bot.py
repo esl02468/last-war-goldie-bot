@@ -21,6 +21,7 @@ import cv2
 import numpy as np
 
 import finder
+import place
 import winio
 from heal import Healer
 
@@ -271,18 +272,12 @@ def main():
     if not hwnd:
         sys.exit(f"Game window containing '{cfg['window_title']}' not found. Open the game, or fix window_title in config.json.")
     log(f"Window: {title}")
-    winio.focus(hwnd)
-    try:  # templates are tuned to this spot/size: put the window back if something moved it
-        c0 = winio.client_rect(hwnd)
-        want = cfg.get("client_pos", [336, 64])
-        if (c0[0], c0[1]) != tuple(want):
-            r = ctypes.wintypes.RECT()
-            ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(r))
-            ctypes.windll.user32.SetWindowPos(hwnd, 0, r.left + want[0] - c0[0], r.top + want[1] - c0[1], 0, 0, 0x0005)
-            time.sleep(1.5)
-            log(f"Moved game window back to {want}")
+    try:  # templates are tuned to this spot/size: put the window back if something moved or covered it
+        place.ensure_placed(hwnd, cfg, log=log)
+        place.dismiss_popups(hwnd, cfg, log=log)
     except Exception as e:
-        log(f"Couldn't move window: {e}")
+        log(f"Couldn't place the game window: {e}")
+        winio.focus(hwnd)
 
     zombies = load_templates("gold_zombie")
     steps = [(s, load_templates(s)) for s in cfg["click_steps"]]
@@ -720,6 +715,12 @@ def main():
         stats.row("recover", "", "", stam[0], stam[0], why)
         for i in range(8):
             check_stop()
+            # Re-place and raise the game before heal clicks, so a chat window on top
+            # cannot hide the Events/Base HUD and make this look like an unknown screen.
+            try:
+                place.ensure_placed(hwnd, cfg, log=log if i == 0 else None)
+            except Exception:
+                pass
             rr, im = shot()
             st = classify(im)
             if st == "map":
@@ -728,6 +729,20 @@ def main():
                 return True
             if st == "other_device":
                 raise StopBot("account active on another device")
+            if st == "unknown":
+                # A profile or tile popup hides the HUD; a safe empty-map tap is better than Escape
+                # (Escape on the plain map opens the quit prompt).
+                try:
+                    if place.dismiss_popups(hwnd, cfg, log=log, taps=1):
+                        log("  back on the map after dismissing a leftover popup")
+                        return True
+                    rr, im = shot()
+                    st = classify(im)
+                    if st == "map":
+                        log("  back on the map after dismissing a leftover popup")
+                        return True
+                except Exception:
+                    pass
             log(f"  screen: {st} ({why}) - step {i + 1}")
             hits = []
             for tpl in (back_arrow, close_x):
@@ -813,6 +828,10 @@ def main():
     try:
         while attacks < max_attacks:
             check_stop()
+            try:
+                place.ensure_placed(hwnd, cfg, log=None)
+            except Exception:
+                pass
             if winio.is_hung(hwnd):
                 hung_since[0] = hung_since[0] or time.time()
                 if time.time() - hung_since[0] > cfg.get("hung_restart_seconds", 90):

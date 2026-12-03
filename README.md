@@ -4,7 +4,7 @@ A local, free helper for the **Last War: Survival** PC client on Windows. It fin
 
 It works from screenshots and real mouse clicks. Nothing is injected into the game, and no data leaves your PC.
 
-> **Status (Dec 2026): live-tested on a 1326 x 831 game window.** Unattended runs found and attacked Goldies, refilled stamina from free items, and recovered from wrong screens. See *Live test results* below. If your window is a different size, use the guided **Capture buttons** step once.
+> **Status (Dec 2026, v3.2): live-tested on a 1326 x 831 game window.** The **Farm Goldie** desktop button (and the control panel's **Farm until empty** toggle) places that window automatically, raises it above other apps, and starts farming. Unattended runs found and attacked Goldies, refilled stamina from free items, and recovered from wrong screens. See *Live test results* below. If your window is a different size, use the guided **Capture buttons** step once, then set `client_size` in `config.json`.
 
 ## Disclaimer / use at your own risk
 
@@ -14,15 +14,15 @@ The bot is written so it **never spends gems, diamonds or money** and never pres
 
 ## Download and run (Windows)
 
-You do not need to use git. Five steps:
+You do not need to use git. After install, one desktop button runs it:
 
 1. Install **Python 3.12 or newer** from [python.org](https://www.python.org/downloads/). On the installer, tick **Add python.exe to PATH**.
-2. Download **[GoldieBot-v3.1.zip](https://github.com/esl02468/last-war-goldie-bot/releases/latest/download/GoldieBot-v3.1.zip)** from [Releases](https://github.com/esl02468/last-war-goldie-bot/releases). Unzip the folder (for example to C:\GoldieBot).
-3. Double-click **install.cmd**. The first time this takes a few minutes. Wait until it says Done.
-4. Start **Last War**, log in, and leave it on the **world map**. Keep the game window fully visible.
-5. Double-click **gui.cmd**. A dark control panel opens. Click **2 Look now (no clicks)** to check it sees Goldies, then **Start**.
+2. Download **[GoldieBot-v3.2.zip](https://github.com/esl02468/last-war-goldie-bot/releases/latest/download/GoldieBot-v3.2.zip)** from [Releases](https://github.com/esl02468/last-war-goldie-bot/releases). Unzip the folder (for example to C:\GoldieBot).
+3. Double-click **install.cmd**. The first time this takes a few minutes. Wait until it says Done. It puts a **Farm Goldie** shortcut on your desktop.
+4. Start **Last War**, log in, and leave it on the **world map**.
+5. Double-click **Farm Goldie** on your desktop (or click **Farm until empty** in the control panel). One click places the game window at the size and position the bot expects (top-left, 1326 x 831), brings it in front of other apps, closes leftover popups, and farms until your free stamina is used up. Click the same shortcut (or **Stop farming**) to stop.
 
-To stop: click **Stop**, or push the mouse into the very **top-left corner** of the screen. If you move the mouse, the bot pauses and carries on about 20 seconds after you stop.
+The control panel shows a live status line (farming, paused, attacks, stamina). If you move the mouse, the bot pauses and carries on about 20 seconds after you stop. The top-left corner of the screen also stops it.
 
 More detail is in QUICKSTART.txt (plain English, five steps) in the same folder. If *Look now* circles nothing, click **1 Capture buttons (guided)** and follow the prompts.
 
@@ -36,7 +36,8 @@ Prefer git? git clone https://github.com/esl02468/last-war-goldie-bot.git then d
 - **Doesn't attack the same Goldie twice.** After a march the camera centres on the target; that spot (and earlier ones, moved along with the camera) is skipped for a while.
 - **Stamina:** when stamina is low it opens *Regain Stamina* and uses the free 75 claim first, then your own 50- and 10-stamina items (keeping `reserve_50` of the 50s for you). **It never uses gems or diamonds and never presses Buy.** That option is locked off in code and in the control panel. When nothing free is left, it either waits for stamina to grow back or, with `--until-empty` / *Stop when stamina AND free items are used up*, stops cleanly.
 - **Recovers by itself.** A screen check (map, Events page, popups, dialogs, March screen, reconnect, quit prompt) brings it back to the map: back arrow or close X first, then Reconnect, Escape (cancelling the quit prompt), then the self-healer. It never taps buttons with words like Buy, Use, Teleport or Quit. A watchdog restarts a frozen game, and `runner.py` restarts the bot after a crash with growing pauses.
-- **Pauses when you use the mouse.** If you move the mouse, the bot pauses and carries on 20 s after you stop. The top-left screen corner or a `STOP` file ends it.
+- **Places the game window for you.** Before it starts, and again whenever the screen looks wrong or another window covers the game, it restores Last War to `client_pos` / `client_size` (default top-left, 1326 x 831) and raises it above other apps. Leftover player-profile or tile popups are dismissed with a safe empty-map tap (never Set Off, Confirm, Buy, or gems).
+- **Pauses when you use the mouse.** If you move the mouse, the bot pauses and carries on 20 s after you stop. The top-left screen corner, the **Farm Goldie** shortcut (clicked again), **Stop farming**, or a `STOP` file ends it.
 - **Logs everything:** `bot.log` (text), `attacks.csv` (one line per attack, search, refill and recovery, with stamina before and after) and `stats.json` (live numbers shown in the control panel).
 
 ## Requirements
@@ -46,7 +47,7 @@ Prefer git? git clone https://github.com/esl02468/last-war-goldie-bot.git then d
 | OS | **Windows 10/11** (uses the Win32 API for the window, mouse and screenshots) |
 | Python | **3.12 or newer** from [python.org](https://www.python.org/downloads/), with *"Add python.exe to PATH"* and *tcl/tk* ticked. Developed on 3.14. |
 | Game | The **Last War: Survival Game PC client**, window title contains `Last War` |
-| Display | The game window is moved to `client_pos` if it is elsewhere, so keep it fully on screen. Find Goldies works at other sizes (it checks several zoom levels); the Goldie pictures were captured at 1326 × 831 and the older button pictures at 1584 × 1294, so recapture the buttons for your window |
+| Display | The game window is moved to `client_pos` and resized to `client_size` if it is elsewhere, so leave room at the top-left of the screen. Find Goldies works at other sizes (it checks several zoom levels); the Goldie pictures were captured at 1326 × 831 and the older button pictures at 1584 × 1294, so recapture the buttons for your window |
 | Optional | [Ollama](https://ollama.com) with `qwen2.5vl:7b` (`ollama pull qwen2.5vl:7b`) and about 9 GB of free RAM for the vision-model self-heal |
 
 Python packages (pinned in `requirements.txt`): numpy, opencv-python, pillow, requests, rapidocr-onnxruntime, onnxruntime. The OCR is used to read stamina and dialog text, and the first run may download model files.
@@ -121,7 +122,7 @@ The button pictures in `templates/` were captured at a 1326 x 831 game window. I
 | `hung_restart_seconds`, `game_shortcut`, `max_game_restarts` | Watchdog: restart a frozen game (from the shortcut) |
 | `color_*`, `find_*` | Goldie finder tuning (see *Finding* in the control panel) |
 | `max_attacks`, `stop_at` | Hard cap (also `--max N`) and a clock time `"HH:MM"` to stop |
-| `threshold`, `scales`, `ignore_rects`, `client_pos`, `window_title` | Picture matching, HUD areas to ignore, where the game window goes, the window's title |
+| `threshold`, `scales`, `ignore_rects`, `client_pos`, `client_size`, `window_title` | Picture matching, HUD areas to ignore, where the game window is placed (default 80,80 and 1326 x 831), the window's title |
 | `heal_vlm`, `find_vlm_confirm`, `ollama_url`, `vlm_model` | Optional local vision model (off by default) |
 
 ## Run
@@ -129,7 +130,8 @@ The button pictures in `templates/` were captured at a 1326 x 831 game window. I
 > The bot moves your **real mouse**. If you touch the mouse it pauses; to stop, move it into the top-left corner.
 
 ```bat
-gui.cmd                         :: control panel: Capture buttons, Look now, Start, Stop, live numbers
+Farm Goldie                     :: desktop shortcut (or farm.cmd): one click starts or stops farming
+gui.cmd                         :: control panel: Farm until empty, Capture buttons, Look now, live numbers
 look_now.cmd                    :: mark the Goldies on the live window, no clicks
 selftest.cmd                    :: detection checks on the saved screenshots
 run_dry.cmd                     :: one look + debug.png, no clicks
@@ -145,7 +147,8 @@ run_until_empty.cmd             :: keep going until stamina AND free items are u
 Any one of these:
 - Move the mouse into the **exact top-left corner** of the screen (the Windows fail-safe).
 - Press **Ctrl+C** in the bot's console window.
-- Create an empty file named **`STOP`** in the bot folder (the GUI's Stop button does this).
+- Click **Farm Goldie** again (it toggles), or **Stop farming** in the control panel.
+- Create an empty file named **`STOP`** in the bot folder (the Stop buttons do this).
 
 ## Safety notes
 
@@ -162,7 +165,7 @@ Any one of these:
 | `No templates/gold_zombie*.png yet` / `Missing templates/march*.png` | Run `capture.cmd` and save those names |
 | `Couldn't reach Events > Zombie Invasion > Search` | `events_icon`, `tab_zombie_invasion` or `inv_search` don't match your screen: recapture them |
 | `'attack' button not found` | Recapture `attack` (and check whether your build skips that screen) |
-| `is outside the game's client area` / `covered by another window` | Keep the game fully visible; the bot refuses to click elsewhere |
+| `is outside the game's client area` / `covered by another window` | Click **Farm Goldie** — it places and raises the game. The bot also re-places the window on its own if something covers it. |
 | Clicks land in the wrong place | Resolution/DPI differs. Set Windows display scaling to 100% on the game's monitor, recapture templates |
 | Install fails on an old Python | Install Python 3.12+ and delete the `venv` folder, then run `install.cmd` again |
 | Self-heal does nothing | Ollama is optional. Install it and the model, set `heal_vlm` to `true` |
@@ -172,11 +175,14 @@ Any one of these:
 | File | Purpose |
 |---|---|
 | `bot.py` | Main loop: screen check, strategies, stamina, attack/march, stats |
+| `place.py` | Places and raises the game window, dismisses leftover popups safely |
+| `farm.py`, `farm.cmd` | One-button start/stop (`Farm Goldie` shortcut and the Farm until empty toggle) |
+| `assets/farm.ico` | Icon for the desktop shortcut |
 | `runner.py` | Supervisor: restarts the bot or a frozen game, stops on STOP / corner / out of stamina |
 | `finder.py` | Goldie detection (colour + pictures), grouping, ranking; also a command-line tool |
 | `heal.py` | Stuck-screen recovery (safe buttons only, learned fixes, optional vision model) |
 | `winio.py` | Window, screenshots, mouse with safety guards (game window only, never covered spots) |
-| `gui.py` | Control panel (`gui.cmd`) |
+| `gui.py` | Control panel (`gui.cmd`) with the Farm until empty toggle and live status |
 | `setup_wizard.py`, `capture.py` | Guided / manual button capture |
 | `tests/` | Saved screenshots and `test_finder.py` (`selftest.cmd`) |
 | `config.example.json` | All default settings |

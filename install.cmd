@@ -8,7 +8,9 @@ if not exist venv (%PY% -m venv venv || (echo Could not create the virtual envir
 venv\Scripts\python.exe -m pip install --upgrade pip
 venv\Scripts\python.exe -m pip install -r requirements.txt || (echo Dependency install failed. & pause & exit /b 1)
 if not exist config.json copy config.example.json config.json >nul
+venv\Scripts\python.exe farm.py --install-shortcut
 echo.
-echo Done. Next: open the game, then double-click gui.cmd (the control panel).
-echo Press 'Look now' to check it sees Goldies, then Start. See README.md.
+echo Done. Next: open Last War, then double-click "Farm Goldie" on your desktop.
+echo The same shortcut stops it. The control panel also has a Farm until empty button.
+echo See QUICKSTART.txt and README.md.
 pause

@@ -5,6 +5,8 @@ import os
 import subprocess
 import sys
 import tkinter as tk
+
+import farm
 from tkinter import font as tkfont
 from tkinter import messagebox, ttk
 
@@ -117,6 +119,9 @@ class Pill(tk.Label):
         self._bg, self._hover = bg, hover
         self.config(bg=bg)
 
+    def set_text(self, text):
+        self.config(text=text)
+
 
 class App(tk.Tk):
     def __init__(self):
@@ -131,6 +136,7 @@ class App(tk.Tk):
 
         self._init_style()
         self._build_header()
+        self._build_farmbar()
         self._build_tabs()
         self._build_runbar()
         self._build_stats()
@@ -171,7 +177,7 @@ class App(tk.Tk):
         head.pack(fill="x", padx=18, pady=(16, 6))
         tk.Label(head, text="\u2694  Last War  \u00b7  Gold Zombie Bot", bg=BG, fg=FG,
                  font=("Segoe UI Semibold", 15, "bold")).pack(side="left")
-        tk.Label(head, text="local \u00b7 free", bg=BG, fg=MUTED,
+        tk.Label(head, text="v" + farm.__version__ + "  \u00b7  local  \u00b7  free", bg=BG, fg=MUTED,
                  font=("Segoe UI", 9)).pack(side="left", padx=(10, 0), pady=(6, 0))
 
         bar = tk.Frame(self, bg=BG)
@@ -187,6 +193,39 @@ class App(tk.Tk):
         self.savebtn = Pill(bar, "Save settings", command=self.save,
                             fg="#ffffff", bg=ACCENT2, hover="#8e73ff", bold=True)
         self.savebtn.pack(side="right")
+
+    # ---- one-button farm -----------------------------------------------
+    def _build_farmbar(self):
+        """The obvious control: one big Farm until empty / Stop farming toggle plus a live status line."""
+        wrap = tk.Frame(self, bg=CARD, highlightbackground=EDGE, highlightthickness=1)
+        wrap.pack(fill="x", padx=18, pady=(4, 12))
+        inner = tk.Frame(wrap, bg=CARD)
+        inner.pack(fill="x", padx=12, pady=10)
+        self.farm_btn = Pill(
+            inner, "Farm until empty", command=self.toggle_farm,
+            fg="#2a1a00", bg="#e0b13a", hover="#f0c75a", pad=(28, 14), bold=True,
+        )
+        self.farm_btn.pack(side="left")
+        info = tk.Frame(inner, bg=CARD)
+        info.pack(side="left", fill="x", expand=True, padx=(14, 4))
+        row = tk.Frame(info, bg=CARD)
+        row.pack(anchor="w")
+        self.dot = tk.Label(row, text="\u25cf", bg=CARD, fg=STOPC, font=("Segoe UI", 12))
+        self.dot.pack(side="left")
+        self.status = tk.Label(
+            row, text="Stopped  \u2014  one click places the game window and starts farming",
+            bg=CARD, fg=MUTED, font=("Segoe UI", 10),
+        )
+        self.status.pack(side="left", padx=(4, 0))
+        self.liveline = tk.Label(
+            info, text="Attacks 0   |   stamina \u2014   |   never spends gems",
+            bg=CARD, fg=FG, font=("Segoe UI", 10), anchor="w", justify="left",
+        )
+        self.liveline.pack(anchor="w", pady=(4, 0))
+        tk.Label(
+            info, text="Same as the Farm Goldie desktop shortcut. Stops by itself when free stamina is used up.",
+            bg=CARD, fg=MUTED, font=("Segoe UI", 8), anchor="w",
+        ).pack(anchor="w")
 
     # ---- tabs ----------------------------------------------------------
     def _build_tabs(self):
@@ -230,16 +269,11 @@ class App(tk.Tk):
     def _build_runbar(self):
         run = tk.Frame(self, bg=BG)
         run.pack(fill="x", padx=18, pady=(2, 8))
-        self.dot = tk.Label(run, text="\u25cf", bg=BG, fg=STOPC, font=("Segoe UI", 12))
-        self.dot.pack(side="left")
-        self.status = tk.Label(run, text="Stopped", bg=BG, fg=MUTED, font=("Segoe UI", 10))
-        self.status.pack(side="left", padx=(4, 0))
-
-        Pill(run, "\u25b6  Start", command=lambda: self.start(False),
-             fg="#06251a", bg=GOOD, hover="#49d79d", bold=True).pack(side="right", padx=3)
-        Pill(run, "\u25a0  Stop", command=self.stop,
-             fg="#ffffff", bg=STOPC, hover="#ec6a60", bold=True).pack(side="right", padx=3)
-        Pill(run, "Test (no clicks)", command=lambda: self.start(True)).pack(side="right", padx=3)
+        tk.Label(run, text="OTHER", bg=BG, fg=MUTED, font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 8))
+        Pill(run, "Start (keep waiting for stamina)", command=lambda: self.start(False)).pack(side="left", padx=3)
+        Pill(run, "Test (no clicks)", command=lambda: self.start(True)).pack(side="left", padx=3)
+        Pill(run, "Stop", command=self.stop,
+             fg="#ffffff", bg=STOPC, hover="#ec6a60").pack(side="left", padx=3)
 
         tools = tk.Frame(self, bg=BG)
         tools.pack(fill="x", padx=18, pady=(0, 8))
@@ -320,9 +354,46 @@ class App(tk.Tk):
         self.set_status("Saved", GOOD)
         return True
 
+    def toggle_farm(self):
+        """One-button Farm until empty / Stop farming. Places the game window first."""
+        if farm.is_running() or (self.proc and self.proc.poll() is None):
+            farm.stop_farm()
+            self.proc = None
+            self.set_status("Stopping...", WARN)
+            self._sync_farm()
+            return
+        if not self.save():
+            return
+        err = farm.start_farm(log=lambda m: self.set_status(m, WARN))
+        if err:
+            messagebox.showerror("Can't start farming", err)
+            self.set_status(err, STOPC)
+        else:
+            self.set_status("Farming until free stamina is used up", GOOD)
+        self._sync_farm()
+
+    def _sync_farm(self):
+        running = farm.is_running() or (self.proc and self.proc.poll() is None)
+        paused = farm.is_paused() if running else False
+        if paused:
+            self.farm_btn.set_text("Stop farming")
+            self.farm_btn.recolor(STOPC, "#ec6a60")
+            self.farm_btn.config(fg="#ffffff")
+            self.set_status("Paused  \u2014  you moved the mouse; it continues after 20 seconds still", WARN)
+        elif running:
+            self.farm_btn.set_text("Stop farming")
+            self.farm_btn.recolor(STOPC, "#ec6a60")
+            self.farm_btn.config(fg="#ffffff")
+        else:
+            self.farm_btn.set_text("Farm until empty")
+            self.farm_btn.recolor("#e0b13a", "#f0c75a")
+            self.farm_btn.config(fg="#2a1a00")
+
     def start(self, dry):
         if self.proc and self.proc.poll() is None:
             return messagebox.showinfo("Running", "The bot is already running.")
+        if farm.is_running():
+            return messagebox.showinfo("Running", "The bot is already farming. Click Stop farming first.")
         if not self.save():
             return
         if os.path.exists(STOP):
@@ -330,6 +401,7 @@ class App(tk.Tk):
         args = [sys.executable, os.path.join(HERE, "bot.py"), "--dry"] if dry else [sys.executable, os.path.join(HERE, "runner.py")]
         self.proc = subprocess.Popen(args, cwd=HERE, creationflags=NOFLAGS)
         self.set_status("Running (test)" if dry else "Running", WARN if dry else GOOD)
+        self._sync_farm()
 
     def _run_tool(self, args, new_console=False):
         flags = 0x10 if (new_console and os.name == "nt") else NOFLAGS  # CREATE_NEW_CONSOLE
@@ -390,23 +462,41 @@ class App(tk.Tk):
         self.dot.config(fg=color)
 
     def show_stats(self):
+        s = farm.live_stats()
         try:
             with open(os.path.join(HERE, "stats.json"), encoding="utf-8") as f:
                 d = json.load(f)
         except Exception:
-            return
+            d = {}
         ms = d.get("march_seconds") or []
         avg = f"{sum(ms) / len(ms):.0f}s" if ms else "-"
-        st = d.get("stamina_now")
-        self.statsl.config(text=(f"Attacks {d.get('attacks', 0)}   |   {d.get('attacks_per_min', 0)} per min   |   "
-                                 f"stamina used {d.get('stamina_used', 0)}   |   now {st if st is not None else '?'}   |   "
+        st = d.get("stamina_now") if d.get("stamina_now") is not None else s.get("stamina_now")
+        stam = st if st is not None else "\u2014"
+        attacks = d.get("attacks", s.get("attacks", 0))
+        if s["paused"]:
+            mode = "Paused"
+        elif s["running"]:
+            mode = "Farming"
+        else:
+            mode = "Stopped"
+        self.liveline.config(
+            text=f"{mode}   |   attacks {attacks}   |   stamina {stam}   |   never spends gems"
+            + (f"   |   {d.get('state', '')}" if d.get("state") else "")
+        )
+        self.statsl.config(text=(f"Attacks {attacks}   |   {d.get('attacks_per_min', 0)} per min   |   "
+                                 f"stamina used {d.get('stamina_used', 0)}   |   now {stam}   |   "
                                  f"free refills {d.get('refills', 0)}   |   avg march {avg}   |   {d.get('minutes', 0)} min\n"
                                  f"Now: {d.get('state', '')}   {d.get('last', '')}"))
 
     def tick(self):
         self.show_stats()
+        try:
+            self._sync_farm()
+        except Exception:
+            pass
         if self.proc and self.proc.poll() is not None:
-            self.set_status(f"Stopped (exit {self.proc.returncode})", MUTED)
+            if not farm.is_running():
+                self.set_status(f"Stopped (exit {self.proc.returncode})", MUTED)
             self.proc = None
         try:
             with open(LOG, encoding="utf-8", errors="replace") as f:
