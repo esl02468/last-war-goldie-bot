@@ -240,16 +240,22 @@ def install_shortcut(dest=None):
     desktop = dest or os.path.join(_desktop_dir(), "Farm Goldie.lnk")
     pyw = _venv_pythonw()
     ico = ICON if os.path.exists(ICON) else pyw
+
+    def _ps_lit(s):
+        # PowerShell single-quoted strings treat backslashes literally, so a Python
+        # %r path (C:\\GoldieBot) would be stored as C:\\GoldieBot. Quote ourselves.
+        return "'" + str(s).replace("'", "''") + "'"
+
     ps = (
         "$s = New-Object -ComObject WScript.Shell\n"
-        "$l = $s.CreateShortcut(%r)\n"
-        "$l.TargetPath = %r\n"
+        "$l = $s.CreateShortcut(%s)\n"
+        "$l.TargetPath = %s\n"
         "$l.Arguments = 'farm.py --toggle --gui'\n"
-        "$l.WorkingDirectory = %r\n"
-        "$l.IconLocation = %r\n"
+        "$l.WorkingDirectory = %s\n"
+        "$l.IconLocation = %s\n"
         "$l.Description = 'Start or stop Goldie farming. Places the Last War window, uses free stamina only, never spends gems.'\n"
         "$l.Save()\n"
-    ) % (desktop, pyw, HERE, ico)
+    ) % (_ps_lit(desktop), _ps_lit(pyw), _ps_lit(HERE), _ps_lit(ico))
     subprocess.check_call(
         ["powershell", "-NoProfile", "-Command", ps],
         creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0,
