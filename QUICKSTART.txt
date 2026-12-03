@@ -1,0 +1,28 @@
+GOLDIE BOT - QUICK START
+
+Unzip GoldieBot-v3.1.zip to a folder (for example C:\GoldieBot), or clone the GitHub repo there.
+First time only: double-click install.cmd and wait until it says Done.
+
+1. Open Last War and leave it on the world map. Keep the game window fully visible.
+
+2. Double-click "Goldie Bot" on your desktop (or gui.cmd in the bot folder). A dark control window opens.
+
+3. Click "2  Look now (no clicks)". A picture opens with the Goldies circled.
+   Green = the one the bot will hit first. Nothing is clicked in the game.
+
+4. Click "Start". The bot finds Goldies by itself (on screen first, then the in-game Search),
+   attacks with every free march queue, and refills stamina from FREE items only.
+   It never spends gems or diamonds and never presses Buy.
+   Want it to stop by itself when stamina and free items are used up? Tick that box on the Stamina tab
+   (or double-click run_until_empty.cmd instead).
+   Try "Stop after this many attacks" = 1 on the Run tab the very first time.
+
+5. It uses your mouse. If you move the mouse, the bot pauses and carries on 20 seconds after you stop.
+   To stop it for good: click "Stop", or push the mouse into the very top-left corner of the screen.
+
+What it did is in attacks.csv (opens in Excel) and bot.log in the bot folder.
+
+If "Look now" circles nothing while Goldies are on screen, or a run says a button isn't found,
+click "1  Capture buttons (guided)". It asks for one button at a time in plain words.
+
+Note: using a bot may break Last War's rules. Use it at your own risk.

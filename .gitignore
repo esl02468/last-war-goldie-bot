@@ -1,0 +1,21 @@
+# local settings and runtime output
+config.json
+STOP
+bot.log
+debug.png
+shots/*
+!shots/.gitkeep
+templates/learned/
+templates/old/
+__pycache__/
+*.pyc
+venv/
+*.out
+*.err
+*_backup*
+# never commit game screenshots of your account
+*.bak
+tests/out/
+stats.json
+RESTART_GAME
+attacks.csv

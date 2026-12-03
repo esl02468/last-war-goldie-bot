@@ -1,0 +1,425 @@
+"""Last War goldie bot - control panel. Edits config.json (every other key is kept), starts/stops the bot, shows the log.
+Run: python gui.py   (tkinter only, no extra packages)"""
+import json
+import os
+import subprocess
+import sys
+import tkinter as tk
+from tkinter import font as tkfont
+from tkinter import messagebox, ttk
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CFG = os.path.join(HERE, "config.json")
+STOP = os.path.join(HERE, "STOP")
+LOG = os.path.join(HERE, "bot.log")
+NOFLAGS = 0x08000000 if os.name == "nt" else 0
+
+# Dark palette
+BG = "#13151a"
+PANEL = "#1b1e26"
+CARD = "#232733"
+EDGE = "#2e3342"
+FG = "#e6e8ee"
+MUTED = "#8b91a3"
+ACCENT = "#5b8cff"
+GOOD = "#35c28a"
+WARN = "#e2a33a"
+STOPC = "#e2574c"
+ACCENT2 = "#7a5bff"
+
+# key, label, kind, default, extra, help.  kinds: int / float / bool / choice / time
+FIELDS = {
+    "Run": [
+        ("max_attacks", "Stop after this many attacks", "int", 100000, (1, 100000), "Hard cap for one run."),
+        ("stop_at", "Stop at clock time (HH:MM, blank = never)", "time", "", None, "Next occurrence of that time. Use it so the bot never runs into something you do at a set hour."),
+        ("break_every", "Take a break every N attacks (0 = never)", "int", 0, (0, 1000), "Short pauses make a long session look less like a loop."),
+        ("break_minutes", "Break length (minutes)", "int", 0, (0, 120), "Randomised +-20 %."),
+    ],
+    "Finding": [
+        ("find_rank", "Which Goldie to hit first", "choice", "cluster", ("cluster", "nearest"), "cluster = the biggest group of Goldies first. nearest = the one closest to the middle of the screen."),
+        ("find_fallback_search", "If none are seen, use the in-game Search", "bool", True, None, "Keeps the bot going when the map view finds nothing."),
+        ("find_use_vlm", "Ask the local vision model when pictures find nothing", "bool", False, None, "Needs Ollama with qwen2.5vl:7b and about 9 GB free RAM. Slow, but can spot Goldies the pictures miss."),
+        ("find_threshold", "How strict the Goldie picture match is", "float", 0.72, (0.4, 0.99), "Lower finds more Goldies but may mark things that aren't. Use the 'Look now' button to check."),
+        ("find_min_gold", "How much gold colour must be around a match", "float", 0.03, (0.0, 0.5), "Real Goldies have gold coins and crowns. 0 turns this check off."),
+    ],
+    "Stamina": [
+        ("stamina_refill", "Refill stamina with FREE items from your bag", "bool", True, None, "Free claims and the 10/50 stamina items you already own. When none are left the bot waits for stamina to grow back."),
+        ("allow_gem_spend", "Spend gems / diamonds / money (locked OFF)", "locked", False, None, "Can't be turned on. The bot never presses Buy or anything that costs gems."),
+        ("stop_when_out_of_stamina", "Stop when stamina AND free items are used up (instead of waiting)", "bool", False, None, "On: the bot stops cleanly once nothing free is left. Off: it waits and keeps going as stamina grows back."),
+        ("stamina_poll_minutes", "When out of stamina, look again every (minutes)", "int", 5, (1, 60), ""),
+        ("stamina_floor", "Stamina to LEAVE in the bar (0 = use it all)", "int", 0, (0, 120), "The bot stops before an attack (10 each) would take stamina below this. Keep some for events or your own play."),
+        ("refill_below", "Refill with items when stamina is below", "int", 20, (0, 120), "Ignored while the floor is above it - the floor wins and the bot stops instead."),
+        ("fill_to", "Refill up to", "int", 110, (10, 120), "Target level when using items."),
+        ("reserve_50", "Keep this many 50-stamina items", "int", 50, (0, 999), "The bot never spends the last N."),
+        ("max_refills", "Max item refills per run", "int", 300, (0, 9999), "Safety cap. The bot never buys with diamonds."),
+    ],
+    "Human-like": [
+        ("mouse_mode", "Mouse movement", "choice", "human", ("human", "jump"), "human = curved, eased, wobbly path. jump = pointer placed on the target at once (fastest, most robotic)."),
+        ("mouse_speed", "Mouse speed (1 = normal)", "float", 1.0, (0.3, 3.0), "Higher = quicker hand."),
+        ("click_jitter", "Click scatter (pixels)", "int", 3, (0, 12), "Each click lands up to this far from the exact centre."),
+        ("pause_variance", "Random pause stretch (0-1)", "float", 0.0, (0.0, 2.0), "Every wait is lengthened by a random share up to this (0.5 = up to +50 %)."),
+    ],
+    "Recovery": [
+        ("max_heals", "Reconnect / self-heal attempts in a row", "int", 3, (0, 20), "When the game is stuck on a popup, lost its connection or left the map, the healer tries to get back. After this many failures in a row the bot stops."),
+        ("no_progress_heal", "Heal if no attack for (seconds)", "int", 1200, (60, 7200), "Watchdog for a silent stall."),
+        ("max_fails", "Max missed clicks before heal", "int", 8, (1, 50), ""),
+        ("max_squad_wait", "Max wait for a free squad (seconds)", "int", 600, (10, 7200), ""),
+        ("heal_vlm", "Let the local vision model help the healer", "bool", True, None, "Uses Ollama; needs free RAM."),
+        ("heal_vlm_min_ram_gb", "...only when this much RAM is free (GB)", "int", 9, (1, 64), ""),
+    ],
+    "Matching": [
+        ("threshold", "Button match threshold", "float", 0.8, (0.5, 0.99), "Lower = finds more, risks wrong clicks."),
+        ("zombie_threshold", "Zombie match threshold", "float", 0.85, (0.5, 0.99), ""),
+        ("idle_threshold", "Idle-squad match threshold", "float", 0.7, (0.5, 0.99), ""),
+        ("window_title", "Game window title contains", "str", "Last War", None, "Change if the game window is named differently."),
+    ],
+}
+
+MODES = {"Auto: look on screen, then Search (best)": "auto", "Look on screen only (+Search if none)": "find",
+         "Nearest Goldie first": "nearest", "In-game Search only": "search", "Old zoom-out scan": "ring"}
+
+PRESETS = {
+    "Careful": {"mouse_mode": "human", "mouse_speed": 0.8, "click_jitter": 5, "pause_variance": 0.6, "break_every": 25, "break_minutes": 3, "stamina_floor": 30},
+    "Normal": {"mouse_mode": "human", "mouse_speed": 1.0, "click_jitter": 3, "pause_variance": 0.2, "break_every": 0, "break_minutes": 0, "stamina_floor": 0},
+    "Fast": {"mouse_mode": "jump", "mouse_speed": 1.0, "click_jitter": 1, "pause_variance": 0.0, "break_every": 0, "break_minutes": 0, "stamina_floor": 0},
+}
+
+
+def load():
+    """config.example.json is the base, config.json (your settings) goes on top."""
+    cfg = {}
+    for p in (os.path.join(HERE, "config.example.json"), CFG):
+        try:
+            with open(p, encoding="utf-8") as f:
+                cfg.update(json.load(f))
+        except Exception:
+            pass
+    return cfg
+
+
+class Pill(tk.Label):
+    """A flat, rounded-ish clickable button drawn with a Label (so we fully control colours)."""
+    def __init__(self, master, text, command, fg=FG, bg=CARD, hover=EDGE, pad=(16, 8), bold=False):
+        self._bg, self._hover = bg, hover
+        f = tkfont.Font(family="Segoe UI", size=10, weight="bold" if bold else "normal")
+        super().__init__(master, text=text, fg=fg, bg=bg, font=f,
+                         padx=pad[0], pady=pad[1], cursor="hand2")
+        self.command = command
+        self.bind("<Button-1>", self._click)
+        self.bind("<Enter>", lambda e: self.config(bg=self._hover))
+        self.bind("<Leave>", lambda e: self.config(bg=self._bg))
+
+    def _click(self, _):
+        if self.command:
+            self.command()
+
+    def recolor(self, bg, hover):
+        self._bg, self._hover = bg, hover
+        self.config(bg=bg)
+
+
+class App(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title("Goldie Bot - control")
+        self.geometry("820x720")
+        self.minsize(720, 620)
+        self.configure(bg=BG)
+        self.proc = None
+        self.vars = {}
+        self.cfg = load()
+
+        self._init_style()
+        self._build_header()
+        self._build_tabs()
+        self._build_runbar()
+        self._build_stats()
+        self._build_log()
+        self.after(1200, self.tick)
+
+    # ---- styling -------------------------------------------------------
+    def _init_style(self):
+        s = ttk.Style(self)
+        s.theme_use("clam")
+        base = ("Segoe UI", 10)
+        s.configure(".", background=PANEL, foreground=FG, fieldbackground=CARD,
+                    bordercolor=EDGE, lightcolor=EDGE, darkcolor=EDGE, font=base)
+        s.configure("TFrame", background=PANEL)
+        s.configure("Card.TFrame", background=PANEL)
+        s.configure("TLabel", background=PANEL, foreground=FG)
+        s.configure("Hint.TLabel", background=PANEL, foreground=MUTED, font=("Segoe UI", 9))
+        # Notebook
+        s.configure("TNotebook", background=BG, borderwidth=0, tabmargins=(8, 6, 8, 0))
+        s.configure("TNotebook.Tab", background=BG, foreground=MUTED,
+                    padding=(16, 8), borderwidth=0, font=("Segoe UI", 10))
+        s.map("TNotebook.Tab",
+              background=[("selected", PANEL)],
+              foreground=[("selected", FG)])
+        # Inputs
+        s.configure("TCombobox", fieldbackground=CARD, background=CARD, foreground=FG,
+                    arrowcolor=FG, bordercolor=EDGE, selectbackground=CARD, selectforeground=FG)
+        s.map("TCombobox", fieldbackground=[("readonly", CARD)], foreground=[("readonly", FG)])
+        s.configure("TSpinbox", fieldbackground=CARD, background=CARD, foreground=FG,
+                    arrowcolor=FG, bordercolor=EDGE, insertcolor=FG)
+        s.configure("TEntry", fieldbackground=CARD, foreground=FG, bordercolor=EDGE, insertcolor=FG)
+        s.configure("TCheckbutton", background=PANEL, foreground=FG)
+        s.map("TCheckbutton", background=[("active", PANEL)])
+
+    # ---- header --------------------------------------------------------
+    def _build_header(self):
+        head = tk.Frame(self, bg=BG)
+        head.pack(fill="x", padx=18, pady=(16, 6))
+        tk.Label(head, text="\u2694  Last War  \u00b7  Gold Zombie Bot", bg=BG, fg=FG,
+                 font=("Segoe UI Semibold", 15, "bold")).pack(side="left")
+        tk.Label(head, text="local \u00b7 free", bg=BG, fg=MUTED,
+                 font=("Segoe UI", 9)).pack(side="left", padx=(10, 0), pady=(6, 0))
+
+        bar = tk.Frame(self, bg=BG)
+        bar.pack(fill="x", padx=18, pady=(0, 8))
+        tk.Label(bar, text="PRESETS", bg=BG, fg=MUTED,
+                 font=("Segoe UI", 8, "bold")).pack(side="left", padx=(0, 10))
+        for name in PRESETS:
+            Pill(bar, name, command=lambda n=name: self.preset(n)).pack(side="left", padx=3)
+        tk.Label(bar, text="MODE", bg=BG, fg=MUTED, font=("Segoe UI", 8, "bold")).pack(side="left", padx=(22, 8))
+        cur = self.cfg.get("mode", "find")
+        self.mode_var = tk.StringVar(value=next((k for k, v in MODES.items() if v == cur), list(MODES)[0]))
+        ttk.Combobox(bar, textvariable=self.mode_var, values=list(MODES), state="readonly", width=36).pack(side="left")
+        self.savebtn = Pill(bar, "Save settings", command=self.save,
+                            fg="#ffffff", bg=ACCENT2, hover="#8e73ff", bold=True)
+        self.savebtn.pack(side="right")
+
+    # ---- tabs ----------------------------------------------------------
+    def _build_tabs(self):
+        nb = ttk.Notebook(self)
+        nb.pack(fill="both", expand=True, padx=18, pady=(0, 6))
+        for tab, fields in FIELDS.items():
+            outer = tk.Frame(nb, bg=PANEL)
+            nb.add(outer, text=tab)
+            fr = tk.Frame(outer, bg=PANEL)
+            fr.pack(fill="both", expand=True, padx=16, pady=14)
+            fr.columnconfigure(0, weight=1)
+            for r, (key, label, kind, default, extra, hint) in enumerate(fields):
+                card = tk.Frame(fr, bg=CARD, highlightbackground=EDGE, highlightthickness=1)
+                card.grid(row=r, column=0, sticky="ew", pady=5)
+                card.columnconfigure(0, weight=1)
+                tk.Label(card, text=label, bg=CARD, fg=FG, anchor="w",
+                         font=("Segoe UI", 10)).grid(row=0, column=0, sticky="w", padx=12, pady=(9, 0))
+                v = self.make_var(key, kind, default)
+                self.vars[key] = (v, kind)
+                if kind == "locked":
+                    w = ttk.Checkbutton(card, variable=v, state="disabled")
+                elif kind == "bool":
+                    w = ttk.Checkbutton(card, variable=v)
+                    w.configure(style="TCheckbutton")
+                elif kind == "choice":
+                    w = ttk.Combobox(card, textvariable=v, values=extra, state="readonly", width=12)
+                elif kind in ("int", "float"):
+                    w = ttk.Spinbox(card, textvariable=v, from_=extra[0], to=extra[1],
+                                    increment=(1 if kind == "int" else 0.1), width=10)
+                else:
+                    w = ttk.Entry(card, textvariable=v, width=16)
+                w.grid(row=0, column=1, rowspan=2, sticky="e", padx=12, pady=9)
+                if hint:
+                    tk.Label(card, text=hint, bg=CARD, fg=MUTED, anchor="w", justify="left",
+                             wraplength=560, font=("Segoe UI", 9)).grid(
+                        row=1, column=0, sticky="w", padx=12, pady=(0, 9))
+                else:
+                    tk.Frame(card, bg=CARD, height=6).grid(row=1, column=0)
+
+    # ---- run bar -------------------------------------------------------
+    def _build_runbar(self):
+        run = tk.Frame(self, bg=BG)
+        run.pack(fill="x", padx=18, pady=(2, 8))
+        self.dot = tk.Label(run, text="\u25cf", bg=BG, fg=STOPC, font=("Segoe UI", 12))
+        self.dot.pack(side="left")
+        self.status = tk.Label(run, text="Stopped", bg=BG, fg=MUTED, font=("Segoe UI", 10))
+        self.status.pack(side="left", padx=(4, 0))
+
+        Pill(run, "\u25b6  Start", command=lambda: self.start(False),
+             fg="#06251a", bg=GOOD, hover="#49d79d", bold=True).pack(side="right", padx=3)
+        Pill(run, "\u25a0  Stop", command=self.stop,
+             fg="#ffffff", bg=STOPC, hover="#ec6a60", bold=True).pack(side="right", padx=3)
+        Pill(run, "Test (no clicks)", command=lambda: self.start(True)).pack(side="right", padx=3)
+
+        tools = tk.Frame(self, bg=BG)
+        tools.pack(fill="x", padx=18, pady=(0, 8))
+        Pill(tools, "1  Capture buttons (guided)", command=self.capture, fg="#ffffff", bg=ACCENT, hover="#7aa2ff", bold=True).pack(side="left", padx=3)
+        Pill(tools, "2  Look now (no clicks)", command=self.look_now).pack(side="left", padx=3)
+        Pill(tools, "Test on a screenshot...", command=self.test_screenshot).pack(side="left", padx=3)
+
+    # ---- log -----------------------------------------------------------
+    def _build_stats(self):
+        self.statsl = tk.Label(self, text="", bg=BG, fg=FG, anchor="w", justify="left", font=("Segoe UI", 10))
+        self.statsl.pack(fill="x", padx=20, pady=(0, 6))
+
+    def _build_log(self):
+        wrap = tk.Frame(self, bg=EDGE)
+        wrap.pack(fill="x", padx=18, pady=(0, 16))
+        self.logbox = tk.Text(wrap, height=10, bd=0, bg="#0e1016", fg="#b7f5d8",
+                              insertbackground=FG, font=("Cascadia Mono", 9),
+                              state="disabled", padx=10, pady=8, wrap="none")
+        self.logbox.pack(fill="x", padx=1, pady=1)
+
+    # ---- data ----------------------------------------------------------
+    def make_var(self, key, kind, default):
+        val = self.cfg.get(key, default)
+        if val is None:
+            val = ""
+        if kind == "locked":
+            return tk.BooleanVar(value=False)
+        if kind == "bool":
+            return tk.BooleanVar(value=bool(val))
+        if kind == "int":
+            return tk.StringVar(value=str(int(val)))
+        if kind == "float":
+            return tk.StringVar(value=str(float(val)))
+        return tk.StringVar(value=str(val))
+
+    def preset(self, name):
+        for k, val in PRESETS[name].items():
+            if k in self.vars:
+                v, kind = self.vars[k]
+                v.set(str(val))
+        self.set_status(f"Preset '{name}' loaded - press Save", WARN)
+
+    def collect(self):
+        out = {}
+        for key, (v, kind) in self.vars.items():
+            raw = v.get()
+            if kind == "locked":
+                out[key] = False
+            elif kind == "bool":
+                out[key] = bool(raw)
+            elif kind == "int":
+                out[key] = int(float(raw))
+            elif kind == "float":
+                out[key] = float(raw)
+            elif kind == "time":
+                raw = raw.strip()
+                if raw:
+                    hh, mm = raw.split(":")
+                    assert 0 <= int(hh) < 24 and 0 <= int(mm) < 60
+                out[key] = raw or None
+            else:
+                out[key] = raw
+        out["mode"] = MODES.get(self.mode_var.get(), "auto")
+        return out
+
+    def save(self):
+        try:
+            new = self.collect()
+        except Exception as e:
+            messagebox.showerror("Check the values", f"A value is not valid: {e}\n(times are HH:MM, numbers are plain numbers)")
+            return False
+        cfg = load()
+        cfg.update(new)
+        tmp = CFG + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, indent=2)
+        os.replace(tmp, CFG)
+        self.set_status("Saved", GOOD)
+        return True
+
+    def start(self, dry):
+        if self.proc and self.proc.poll() is None:
+            return messagebox.showinfo("Running", "The bot is already running.")
+        if not self.save():
+            return
+        if os.path.exists(STOP):
+            os.remove(STOP)
+        args = [sys.executable, os.path.join(HERE, "bot.py"), "--dry"] if dry else [sys.executable, os.path.join(HERE, "runner.py")]
+        self.proc = subprocess.Popen(args, cwd=HERE, creationflags=NOFLAGS)
+        self.set_status("Running (test)" if dry else "Running", WARN if dry else GOOD)
+
+    def _run_tool(self, args, new_console=False):
+        flags = 0x10 if (new_console and os.name == "nt") else NOFLAGS  # CREATE_NEW_CONSOLE
+        return subprocess.Popen([sys.executable] + args, cwd=HERE, creationflags=flags)
+
+    def capture(self):
+        """Guided, plain-words capture of the game's buttons (setup_wizard.py opens in its own window)."""
+        if not self.save():
+            return
+        self._run_tool([os.path.join(HERE, "setup_wizard.py")], new_console=True)
+        self.set_status("Capture helper opened - follow the steps in its window", WARN)
+
+    def look_now(self):
+        """Take one picture of the game window and mark the Goldies on it. Nothing is clicked."""
+        if not self.save():
+            return
+        out = os.path.join(HERE, "shots", "look_now")
+        p = self._run_tool([os.path.join(HERE, "finder.py"), "--live", "--out", out])
+        self.set_status("Looking at the game window...", WARN)
+        self.after(1500, lambda: self._after_look(p, out))
+
+    def _after_look(self, p, out):
+        if p.poll() is None:
+            return self.after(1000, lambda: self._after_look(p, out))
+        img = os.path.join(out, "live_found.png")
+        if p.returncode == 0 and os.path.exists(img):
+            self.set_status("Marked picture opened (green = the one it would hit)", GOOD)
+            os.startfile(img) if os.name == "nt" else None
+        else:
+            self.set_status("Couldn't see the game window - open Last War first", STOPC)
+
+    def test_screenshot(self):
+        from tkinter import filedialog
+        paths = filedialog.askopenfilenames(title="Pick screenshot(s) of the map", filetypes=[("Images", "*.png *.jpg *.jpeg")])
+        if not paths:
+            return
+        out = os.path.join(HERE, "shots", "look_now")
+        p = self._run_tool([os.path.join(HERE, "finder.py"), "--out", out] + list(paths))
+        self.set_status("Checking screenshot(s)...", WARN)
+        names = [os.path.splitext(os.path.basename(x))[0] + "_found.png" for x in paths]
+
+        def done():
+            if p.poll() is None:
+                return self.after(800, done)
+            for n in names:
+                f = os.path.join(out, n)
+                if os.path.exists(f) and os.name == "nt":
+                    os.startfile(f)
+            self.set_status("Marked pictures opened", GOOD)
+        self.after(800, done)
+
+    def stop(self):
+        open(STOP, "w").close()
+        self.set_status("Stopping...", WARN)
+
+    def set_status(self, text, color):
+        self.status.config(text=text, fg=color)
+        self.dot.config(fg=color)
+
+    def show_stats(self):
+        try:
+            with open(os.path.join(HERE, "stats.json"), encoding="utf-8") as f:
+                d = json.load(f)
+        except Exception:
+            return
+        ms = d.get("march_seconds") or []
+        avg = f"{sum(ms) / len(ms):.0f}s" if ms else "-"
+        st = d.get("stamina_now")
+        self.statsl.config(text=(f"Attacks {d.get('attacks', 0)}   |   {d.get('attacks_per_min', 0)} per min   |   "
+                                 f"stamina used {d.get('stamina_used', 0)}   |   now {st if st is not None else '?'}   |   "
+                                 f"free refills {d.get('refills', 0)}   |   avg march {avg}   |   {d.get('minutes', 0)} min\n"
+                                 f"Now: {d.get('state', '')}   {d.get('last', '')}"))
+
+    def tick(self):
+        self.show_stats()
+        if self.proc and self.proc.poll() is not None:
+            self.set_status(f"Stopped (exit {self.proc.returncode})", MUTED)
+            self.proc = None
+        try:
+            with open(LOG, encoding="utf-8", errors="replace") as f:
+                lines = f.readlines()[-10:]
+            self.logbox.config(state="normal")
+            self.logbox.delete("1.0", "end")
+            self.logbox.insert("end", "".join(lines))
+            self.logbox.see("end")
+            self.logbox.config(state="disabled")
+        except OSError:
+            pass
+        self.after(1200, self.tick)
+
+
+if __name__ == "__main__":
+    App().mainloop()

@@ -1,0 +1,231 @@
+{
+  "window_title": "Last War",
+  "click_steps": [
+    "march"
+  ],
+  "threshold": 0.8,
+  "zombie_threshold": 0.85,
+  "scales": [
+    0.6,
+    0.7,
+    0.8,
+    0.9,
+    1.0,
+    1.1,
+    1.2
+  ],
+  "tap_offset": [
+    0,
+    -25
+  ],
+  "after_tap_target": [
+    0.5,
+    0.655
+  ],
+  "after_march_target": [
+    0.5,
+    0.515
+  ],
+  "skip_radius": 110,
+  "ignore_rects": [
+    [
+      0,
+      0,
+      0.35,
+      0.15
+    ],
+    [
+      0,
+      0.18,
+      0.17,
+      0.35
+    ],
+    [
+      0,
+      0.45,
+      0.17,
+      1
+    ],
+    [
+      0,
+      0.83,
+      0.35,
+      0.9
+    ],
+    [
+      0,
+      0.9,
+      1,
+      1
+    ],
+    [
+      0.92,
+      0,
+      1,
+      1
+    ],
+    [
+      0.88,
+      0,
+      1,
+      0.07
+    ]
+  ],
+  "idle_threshold": 0.7,
+  "squad_tab_click_offset": [
+    0.018,
+    0.018
+  ],
+  "max_attacks": 100000,
+  "max_fails": 8,
+  "after_tap_wait": 0.5,
+  "after_step_wait": 0.4,
+  "step_timeout": 5,
+  "after_march_wait": 0.3,
+  "busy_wait": 3,
+  "after_pan_wait": 0.8,
+  "pan_pattern": [
+    [
+      -500,
+      0
+    ],
+    [
+      0,
+      -400
+    ],
+    [
+      500,
+      0
+    ],
+    [
+      500,
+      0
+    ],
+    [
+      0,
+      400
+    ],
+    [
+      0,
+      400
+    ],
+    [
+      -500,
+      0
+    ],
+    [
+      -500,
+      0
+    ]
+  ],
+  "pan_cycles": 1,
+  "ollama_url": "http://127.0.0.1:11434",
+  "vlm_model": "qwen2.5vl:7b",
+  "search_ring": [
+    [
+      0,
+      0
+    ],
+    [
+      -1,
+      0
+    ],
+    [
+      -1,
+      -1
+    ],
+    [
+      0,
+      -1
+    ],
+    [
+      1,
+      -1
+    ],
+    [
+      1,
+      0
+    ],
+    [
+      1,
+      1
+    ],
+    [
+      0,
+      1
+    ],
+    [
+      -1,
+      1
+    ]
+  ],
+  "zoom_out_notches": 10,
+  "refill_below": 20,
+  "max_squad_wait": 600,
+  "stop_at": null,
+  "max_refills": 300,
+  "reserve_50": 50,
+  "client_pos": [
+    80,
+    80
+  ],
+  "max_heals": 3,
+  "no_progress_heal": 1200,
+  "heal_vlm": false,
+  "heal_vlm_min_ram_gb": 9,
+  "break_every": 0,
+  "break_minutes": 0,
+  "stamina_floor": 0,
+  "fill_to": 110,
+  "mouse_mode": "human",
+  "mouse_speed": 1.0,
+  "click_jitter": 2,
+  "pause_variance": 0.0,
+  "skip_squad_pick": true,
+  "mode": "auto",
+  "find_fallback_search": true,
+  "find_rank": "cluster",
+  "find_threshold": 0.72,
+  "find_min_gold": 0.03,
+  "find_cluster_frac": 0.12,
+  "find_use_vlm": false,
+  "find_scales": [
+    0.6,
+    0.7,
+    0.8,
+    0.9,
+    1.0,
+    1.15,
+    1.3,
+    1.5
+  ],
+  "find_look_here_first": true,
+  "strategy_order": [
+    "find",
+    "search",
+    "ring"
+  ],
+  "stamina_refill": true,
+  "allow_gem_spend": false,
+  "stamina_poll_minutes": 5,
+  "attack_cost": 10,
+  "queue_wait": 20,
+  "nothing_wait": 30,
+  "skip_seconds": 240,
+  "pause_when_you_move_mouse": 20,
+  "hung_restart_seconds": 90,
+  "find_small_threshold": 0.9,
+  "find_small_min_gold": 0.08,
+  "find_need_body": true,
+  "find_vlm_confirm": false,
+  "after_march_center": [
+    0.5,
+    0.49
+  ],
+  "stop_when_out_of_stamina": false,
+  "color_max_gold": 0.075,
+  "color_max_bigpart": 0.5,
+  "color_max_orange": 0.27,
+  "look_from_base": true,
+  "home_wait": 2.0
+}
