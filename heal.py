@@ -229,6 +229,14 @@ class Healer:
             if not saved:
                 self.save_unknown(im, toks, why)
                 saved = True
+            text = " ".join(t[2] for t in toks)
+            if re.search(r"reconnect|retry|try again|network|connection|disconnected", text, re.I):
+                btn = [t for t in toks if re.fullmatch(r"(reconnect|retry|try again|confirm|ok)", t[2].strip(), re.I)]
+                if btn:
+                    self.log(f"  heal: connection dialog -> '{btn[0][2]}'")
+                    self.click(rr[0] + int(btn[0][0]), rr[1] + int(btn[0][1]))
+                    self.sleep(5)
+                    continue
             cands, quit_prompt = self.candidates(im, toks)
             if quit_prompt:
                 self.log("  heal: game's quit prompt is open -> Cancel")

@@ -17,8 +17,10 @@ It puts a "Farm Goldie" shortcut on your desktop.
    (and free stamina items) are used up. It never spends gems or diamonds and
    never presses Buy.
 
-   Click "Farm Goldie" again to stop. Or click "Stop farming" in the control panel,
+   Press F12 to stop instantly (works even while the game has focus).
+   Or click "Farm Goldie" again, "Stop farming" in the control panel,
    or push the mouse into the very top-left corner of the screen.
+   After a stop the bot will not take the mouse back.
 
 
 3. A dark control window opens with a live status line (farming / paused, attacks, stamina).
@@ -29,7 +31,7 @@ It puts a "Farm Goldie" shortcut on your desktop.
 
 
 4. It uses your mouse. If you move the mouse, the bot pauses and carries on 20 seconds
-   after you stop.
+   after you leave it alone. Press F12 to stop instantly.
 
 
 What it did is in attacks.csv (opens in Excel) and bot.log in the bot folder.

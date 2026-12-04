@@ -20,3 +20,8 @@ stats.json
 RESTART_GAME
 attacks.csv
 shot.png
+
+# stop-control runtime
+LAST_STOP
+RESUME
+

@@ -17,6 +17,8 @@ import subprocess
 import sys
 import time
 
+import stopctl
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 STOP = os.path.join(HERE, "STOP")
 CFG = os.path.join(HERE, "config.json")
@@ -25,7 +27,7 @@ STATS = os.path.join(HERE, "stats.json")
 LOG = os.path.join(HERE, "bot.log")
 ICON = os.path.join(HERE, "assets", "farm.ico")
 CREATE_NO_WINDOW = 0x08000000
-__version__ = "3.2.0"
+__version__ = "3.3.0"
 
 # Command lines that mean a Goldie bot/runner from this folder is alive.
 _MARKERS = ("runner.py", "bot.py")
@@ -150,14 +152,8 @@ def live_stats():
 
 
 def stop_farm(timeout=25):
-    """Write the STOP file and wait for the bot to exit. Returns True if it stopped."""
-    open(STOP, "w").close()
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if not is_running():
-            return True
-        time.sleep(0.4)
-    return not is_running()
+    """Hard-stop: write STOP, block input, and kill the bot/runner process tree. Returns True if it stopped."""
+    return stopctl.hard_stop("Stop button", timeout=timeout)
 
 
 def start_farm(log=None, dismiss=True):
@@ -167,6 +163,8 @@ def start_farm(log=None, dismiss=True):
     """
     if is_running():
         return "already running"
+    if stopctl.recently_stopped(8):
+        return "Just stopped. Click Farm until empty again if you really want to start."
     if not os.path.exists(CFG) and os.path.exists(EXAMPLE):
         import shutil
         shutil.copyfile(EXAMPLE, CFG)
@@ -175,8 +173,7 @@ def start_farm(log=None, dismiss=True):
     hwnd, info = place.prepare_game(cfg, log=log, dismiss=dismiss)
     if hwnd is None:
         return info
-    if os.path.exists(STOP):
-        os.remove(STOP)
+    stopctl.clear_stop()
     py = _venv_python()
     runner = os.path.join(HERE, "runner.py")
     flags = CREATE_NO_WINDOW if os.name == "nt" else 0

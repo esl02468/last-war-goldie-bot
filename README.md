@@ -4,7 +4,7 @@ A local, free helper for the **Last War: Survival** PC client on Windows. It fin
 
 It works from screenshots and real mouse clicks. Nothing is injected into the game, and no data leaves your PC.
 
-> **Status (Dec 2026, v3.2): live-tested on a 1326 x 831 game window.** The **Farm Goldie** desktop button (and the control panel's **Farm until empty** toggle) places that window automatically, raises it above other apps, and starts farming. Unattended runs found and attacked Goldies, refilled stamina from free items, and recovered from wrong screens. See *Live test results* below. If your window is a different size, use the guided **Capture buttons** step once, then set `client_size` in `config.json`.
+> **Status (Dec 2026, v3.3): live-tested on a 1326 x 831 game window.** The **Farm Goldie** desktop button (and the control panel's **Farm until empty** toggle) places that window automatically, raises it above other apps, and starts farming. Unattended runs found and attacked Goldies, refilled stamina from free items, and recovered from wrong screens. See *Live test results* below. If your window is a different size, use the guided **Capture buttons** step once, then set `client_size` in `config.json`.
 
 ## Disclaimer / use at your own risk
 
@@ -17,12 +17,12 @@ The bot is written so it **never spends gems, diamonds or money** and never pres
 You do not need to use git. After install, one desktop button runs it:
 
 1. Install **Python 3.12 or newer** from [python.org](https://www.python.org/downloads/). On the installer, tick **Add python.exe to PATH**.
-2. Download **[GoldieBot.zip](https://github.com/esl02468/last-war-goldie-bot/releases/latest/download/GoldieBot.zip)** from [Releases](https://github.com/esl02468/last-war-goldie-bot/releases). That link always points at the latest release (the versioned file GoldieBot-v3.2.zip is also attached). Unzip the folder (for example to C:\GoldieBot).
+2. Download **[GoldieBot.zip](https://github.com/esl02468/last-war-goldie-bot/releases/latest/download/GoldieBot.zip)** from [Releases](https://github.com/esl02468/last-war-goldie-bot/releases). That link always points at the latest release (the versioned file GoldieBot-v3.3.zip is also attached). Unzip the folder (for example to C:\GoldieBot).
 3. Double-click **install.cmd**. The first time this takes a few minutes. Wait until it says Done. It puts a **Farm Goldie** shortcut on your desktop.
 4. Start **Last War**, log in, and leave it on the **world map**.
 5. Double-click **Farm Goldie** on your desktop (or click **Farm until empty** in the control panel). One click places the game window at the size and position the bot expects (top-left, 1326 x 831), brings it in front of other apps, closes leftover popups, and farms until your free stamina is used up. Click the same shortcut (or **Stop farming**) to stop.
 
-The control panel shows a live status line (farming, paused, attacks, stamina). If you move the mouse, the bot pauses and carries on about 20 seconds after you stop. The top-left corner of the screen also stops it.
+The control panel shows a live status line (farming, paused, attacks, stamina). **Press F12 to stop instantly** (works while the game has focus). If you move the mouse, the bot pauses and carries on about 20 seconds after you leave it alone. After a stop it will not take the mouse back or auto-restart.
 
 More detail is in QUICKSTART.txt (plain English, five steps) in the same folder. If *Look now* circles nothing, click **1 Capture buttons (guided)** and follow the prompts.
 
@@ -37,7 +37,7 @@ Prefer git? git clone https://github.com/esl02468/last-war-goldie-bot.git then d
 - **Stamina:** when stamina is low it opens *Regain Stamina* and uses the free 75 claim first, then your own 50- and 10-stamina items (keeping `reserve_50` of the 50s for you). **It never uses gems or diamonds and never presses Buy.** That option is locked off in code and in the control panel. When nothing free is left, it either waits for stamina to grow back or, with `--until-empty` / *Stop when stamina AND free items are used up*, stops cleanly.
 - **Recovers by itself.** A screen check (map, Events page, popups, dialogs, March screen, reconnect, quit prompt) brings it back to the map: back arrow or close X first, then Reconnect, Escape (cancelling the quit prompt), then the self-healer. It never taps buttons with words like Buy, Use, Teleport or Quit. A watchdog restarts a frozen game, and `runner.py` restarts the bot after a crash with growing pauses.
 - **Places the game window for you.** Before it starts, and again whenever the screen looks wrong or another window covers the game, it restores Last War to `client_pos` / `client_size` (default top-left, 1326 x 831) and raises it above other apps. Leftover player-profile or tile popups are dismissed with a safe empty-map tap (never Set Off, Confirm, Buy, or gems).
-- **Pauses when you use the mouse.** If you move the mouse, the bot pauses and carries on 20 s after you stop. The top-left screen corner, the **Farm Goldie** shortcut (clicked again), **Stop farming**, or a `STOP` file ends it.
+- **Pauses when you use the mouse.** If you move the mouse, the bot pauses and carries on 20 s after you leave it alone. **Press F12 to stop instantly.** The top-left screen corner, **Stop farming**, or a `STOP` file also ends it. A stop does not auto-restart.
 - **Logs everything:** `bot.log` (text), `attacks.csv` (one line per attack, search, refill and recovery, with stamina before and after) and `stats.json` (live numbers shown in the control panel).
 
 ## Requirements
@@ -118,7 +118,7 @@ The button pictures in `templates/` were captured at a 1326 x 831 game window. I
 | `stop_when_out_of_stamina` | `true` = stop when stamina and free items are used up (also `--until-empty`); `false` = wait every `stamina_poll_minutes` |
 | `queue_wait`, `nothing_wait` | Seconds to wait when all march queues are busy / no Goldie was found |
 | `skip_seconds`, `skip_radius` | How long and how wide to skip a spot already attacked |
-| `pause_when_you_move_mouse` | Seconds of stillness before the bot carries on after you used the mouse (0 = off) |
+| `pause_when_you_move_mouse` | Seconds of stillness before the bot carries on after you used the mouse (0 = off). **F12** always stops instantly. |
 | `hung_restart_seconds`, `game_shortcut`, `max_game_restarts` | Watchdog: restart a frozen game (from the shortcut) |
 | `color_*`, `find_*` | Goldie finder tuning (see *Finding* in the control panel) |
 | `max_attacks`, `stop_at` | Hard cap (also `--max N`) and a clock time `"HH:MM"` to stop |
@@ -127,7 +127,7 @@ The button pictures in `templates/` were captured at a 1326 x 831 game window. I
 
 ## Run
 
-> The bot moves your **real mouse**. If you touch the mouse it pauses; to stop, move it into the top-left corner.
+> The bot moves your **real mouse**. If you touch the mouse it pauses; to stop, press **F12** (works while the game has focus).
 
 ```bat
 Farm Goldie                     :: desktop shortcut (or farm.cmd): one click starts or stops farming
@@ -144,11 +144,14 @@ run_until_empty.cmd             :: keep going until stamina AND free items are u
 
 ## Stop it
 
-Any one of these:
-- Move the mouse into the **exact top-left corner** of the screen (the Windows fail-safe).
+**Press F12 to stop instantly.** It works even while the game has focus. The bot will not take the mouse back or auto-restart after a stop.
+
+Any one of these also works:
+- Click **Stop** or **Stop farming** in the control panel (this kills the bot process tree right away).
+- Move the mouse into the **exact top-left corner** of the screen (park it there about 3 seconds).
 - Press **Ctrl+C** in the bot's console window.
-- Click **Farm Goldie** again (it toggles), or **Stop farming** in the control panel.
-- Create an empty file named **`STOP`** in the bot folder (the Stop buttons do this).
+- Click **Farm Goldie** again (it toggles; a second click just after a stop will not immediately restart).
+- Create an empty file named **`STOP`** in the bot folder.
 
 ## Safety notes
 

@@ -39,7 +39,25 @@ class INPUT(ctypes.Structure):
     _fields_ = [("type", wt.DWORD), ("u", _U)]
 
 
+STOP_CHECK = [None]  # optional callback: raise to abort input immediately
+
+
+def set_stop_check(fn):
+    STOP_CHECK[0] = fn
+
+
+class InputStopped(Exception):
+    pass
+
+
+def _before_input():
+    fn = STOP_CHECK[0]
+    if fn:
+        fn()
+
+
 def _send_mouse(flags, x=0, y=0):
+    _before_input()
     vx, vy = user32.GetSystemMetrics(76), user32.GetSystemMetrics(77)
     vw, vh = user32.GetSystemMetrics(78), user32.GetSystemMetrics(79)
     ax = int((x - vx) * 65535 / max(vw - 1, 1))
@@ -87,6 +105,7 @@ LAST_SET = [None]  # where the bot last put the pointer (to notice when you grab
 
 
 def move(x, y, dur=None):
+    _before_input()
     LAST_SET[0] = (int(x), int(y))
     if MODE["mouse"] == "jump":  # no path at all: the pointer is placed on the target
         _send_mouse(0, x, y)
@@ -120,15 +139,19 @@ def _guard(x, y):
         if not (l + 2 <= x < r - 2 and t + 2 <= y < b - 2):
             raise NotGameWindow(f"({x},{y}) is outside the game's client area - not clicking")
     for _ in range(10):
+        _before_input()
         if owns(x, y):
             return
         if TARGET is not None:
             focus(TARGET)
-        time.sleep(2)
+        for _w in range(20):
+            _before_input()
+            time.sleep(0.1)
     raise NotGameWindow(f"({x},{y}) is covered by another window - not clicking")
 
 
 def click(x, y, hold=None, jitter=None):
+    _before_input()
     jitter = MODE["jitter"] if jitter is None else min(jitter, MODE["jitter"])
     x += random.randint(-jitter, jitter)
     y += random.randint(-jitter, jitter)
@@ -141,6 +164,7 @@ def click(x, y, hold=None, jitter=None):
 
 
 def drag(x1, y1, x2, y2, dur=None):
+    _before_input()
     _guard(x1, y1)
     _guard(x2, y2)
     move(x1, y1)
@@ -236,6 +260,7 @@ MOUSEEVENTF_WHEEL = 0x0800
 
 def wheel(x, y, notches):
     """Scroll at (x, y). Negative notches = scroll down (zoom out in most games)."""
+    _before_input()
     _guard(x, y)
     move(x, y)
     time.sleep(random.uniform(0.08, 0.15))

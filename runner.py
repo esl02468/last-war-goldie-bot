@@ -3,7 +3,8 @@
 - Restarts bot.py after a crash or a stuck screen, with growing pauses (30 s, 1, 2, 5, 10 min).
   A run that sent attacks resets the pauses. Gives up after 12 runs in a row with no attack.
 - If the game is closed, or the bot reports it froze, (re)starts it from its shortcut, at most 3 times per session.
-- Ends on: Stop button / STOP file, mouse in the top-left corner, Ctrl+C, max attacks reached, stop_at time.
+- Ends on: F12 (instant hard stop), Stop button / STOP file, mouse in the top-left corner, Ctrl+C, max attacks reached, stop_at time.
+  After a user stop the runner does not restart and does not delete the STOP file.
 """
 import glob
 import json
@@ -12,12 +13,14 @@ import subprocess
 import sys
 import time
 
+import stopctl
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 STOP = os.path.join(HERE, "STOP")
 LOG = os.path.join(HERE, "bot.log")
 STATS = os.path.join(HERE, "stats.json")
 RESTART = os.path.join(HERE, "RESTART_GAME")
-USER_ENDS = ("STOP file", "top-left corner", "Ctrl+C", "stop_at", "done", "another device", "out of stamina")
+USER_ENDS = ("STOP file", "top-left corner", "Ctrl+C", "stop_at", "done", "another device", "out of stamina", "F12", "Stop button")
 
 
 def note(msg):
@@ -66,12 +69,15 @@ def sleep_unless_stop(sec):
 
 
 def main():
-    if os.path.exists(STOP):
-        os.remove(STOP)
+    stopctl.install_hotkey()
+    if stopctl.should_stop():
+        note("STOP file present - not starting. Press Farm / run_gold_zombies.cmd when you want it to run again.")
+        note("Runner finished")
+        return
     c = cfg()
     title = c.get("window_title", "Last War")
     relaunches, empty, delays = 0, 0, [30, 60, 120, 300, 600]
-    while not os.path.exists(STOP):
+    while not stopctl.should_stop():
         if os.path.exists(RESTART):
             os.remove(RESTART)
             note("Game froze - closing it so it can be restarted")
@@ -99,7 +105,7 @@ def main():
         except Exception:
             st = {}
         reason, sent = st.get("exit_reason", f"exit code {rc}"), st.get("attacks", 0)
-        if os.path.exists(STOP) or any(u in reason for u in USER_ENDS):
+        if stopctl.should_stop() or any(u in reason for u in USER_ENDS):
             note(f"Bot ended: {reason}")
             break
         empty = 0 if sent > 0 else empty + 1

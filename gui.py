@@ -7,6 +7,7 @@ import sys
 import tkinter as tk
 
 import farm
+import stopctl
 from tkinter import font as tkfont
 from tkinter import messagebox, ttk
 
@@ -141,6 +142,10 @@ class App(tk.Tk):
         self._build_runbar()
         self._build_stats()
         self._build_log()
+        try:
+            stopctl.install_hotkey()
+        except Exception:
+            pass
         self.after(1200, self.tick)
 
     # ---- styling -------------------------------------------------------
@@ -223,7 +228,7 @@ class App(tk.Tk):
         )
         self.liveline.pack(anchor="w", pady=(4, 0))
         tk.Label(
-            info, text="Same as the Farm Goldie desktop shortcut. Stops by itself when free stamina is used up.",
+            info, text="Press F12 to stop instantly. The bot will not take the mouse back after a stop.",
             bg=CARD, fg=MUTED, font=("Segoe UI", 8), anchor="w",
         ).pack(anchor="w")
 
@@ -396,8 +401,9 @@ class App(tk.Tk):
             return messagebox.showinfo("Running", "The bot is already farming. Click Stop farming first.")
         if not self.save():
             return
-        if os.path.exists(STOP):
-            os.remove(STOP)
+        if stopctl.recently_stopped(8):
+            return messagebox.showinfo("Just stopped", "It just stopped. Click Start again if you really want to run it.")
+        stopctl.clear_stop()
         args = [sys.executable, os.path.join(HERE, "bot.py"), "--dry"] if dry else [sys.executable, os.path.join(HERE, "runner.py")]
         self.proc = subprocess.Popen(args, cwd=HERE, creationflags=NOFLAGS)
         self.set_status("Running (test)" if dry else "Running", WARN if dry else GOOD)
@@ -454,8 +460,10 @@ class App(tk.Tk):
         self.after(800, done)
 
     def stop(self):
-        open(STOP, "w").close()
-        self.set_status("Stopping...", WARN)
+        stopctl.hard_stop("Stop button")
+        self.proc = None
+        self.set_status("Stopped (F12 or Stop also work anytime)", MUTED)
+        self._sync_farm()
 
     def set_status(self, text, color):
         self.status.config(text=text, fg=color)

@@ -1,7 +1,9 @@
 """Last War gold-zombie bot. Local only: OpenCV template matching, optional local VLM (Ollama) fallback.
 
-Stop it any time:  move the mouse into the TOP-LEFT corner of the screen,  or create a file named STOP in the bot folder,
-or press Ctrl+C in its window.
+Stop it any time: press F12 (works even while the game has focus), click Stop, move the mouse
+into the TOP-LEFT corner of the screen, create a file named STOP in the bot folder, or press Ctrl+C.
+Moving the mouse yourself pauses the bot; it continues after you leave the mouse alone for a while.
+A stop does not auto-restart and the bot will not take the mouse back after you stop it.
 
   python bot.py --dry      # look only: saves debug.png with what it sees, clicks nothing
   python bot.py            # run
@@ -22,6 +24,7 @@ import numpy as np
 
 import finder
 import place
+import stopctl
 import winio
 from heal import Healer
 
@@ -183,8 +186,8 @@ USER_PAUSE = [20]  # seconds without mouse movement before the bot continues aft
 
 def _wait_for_user():
     """You moved the mouse while the bot runs: hold still until you leave it alone for USER_PAUSE seconds."""
-    log(f"You moved the mouse - pausing. I continue after {USER_PAUSE[0]} s without mouse movement "
-        "(top-left corner or the STOP file still stop me).")
+    log(f"You moved the mouse - pausing. I continue after {USER_PAUSE[0]} s without mouse movement. "
+        "Press F12 to stop instantly (top-left corner or Stop also work).")
     last, still = winio.cursor_pos(), time.time()
     while time.time() - still < USER_PAUSE[0]:
         time.sleep(0.5)
@@ -200,6 +203,8 @@ def _wait_for_user():
 
 
 def check_stop():
+    if stopctl.should_stop():
+        raise StopBot(stopctl.reason() if stopctl._flag.is_set() else "STOP file present")
     if DEADLINE[0] and time.time() > DEADLINE[0]:
         raise StopBot("reached stop_at time")
     c = winio.cursor_pos()
@@ -243,6 +248,8 @@ def main():
     ap.add_argument("--ring", action="store_true", help="old method: zoom out around base instead of Events > Zombie Invasion > Search (no Search fallback)")
     ap.add_argument("--skip-center",action="store_true", help="don't attack the zombie in the middle of the screen")
     args = ap.parse_args()
+    stopctl.install_hotkey()
+    winio.set_stop_check(check_stop)
     cfg = load_cfg()
     mode = "ring" if args.ring else "find" if args.find else "search" if args.search else cfg.get("mode", "auto")
     if mode not in ("auto", "find", "nearest", "search", "ring"):
@@ -464,6 +471,9 @@ def main():
         if not got:
             return True  # stamina number not visible (another screen) - check later
         st, sx, sy = got
+        if st > 120:
+            log(f"  stamina read {st} is above the 120 cap - treating as {st % 100} (misread)")
+            st = st % 100
         if stam[0] is not None and st >= 100 and st > stam[0] + 15 and abs(st % 100 - stam[0]) <= 15:
             log(f"  stamina read {st} but expected about {stam[0]} - the green bar read as a '1': using {st % 100}")
             st = st % 100  # (attacks on a Goldie someone else already killed give the stamina back, so higher is OK)
@@ -584,9 +594,11 @@ def main():
         stats.add("stamina_items", len(used))
         stam[0] = cur
         if refills[1] > 2:
-            raise StopBot("refilled 3 times without an attack in between - stopping to protect items")
+            log("Refilled 3 times without an attack - leaving remaining items alone and recovering (not stopping; stamina remains)")
+            return (stam[0] or 0) >= int(cfg.get("attack_cost", 10))
         if refills[0] > cfg.get("max_refills", 300):
-            raise StopBot("hit max_refills for this run")
+            log("Hit max_refills for this run - waiting for stamina to grow back instead of stopping")
+            return wait_for_stamina("hit max_refills")
         return True
 
     inv_search = load_templates("inv_search")
@@ -601,12 +613,21 @@ def main():
     def heal(why):
         if other_dev and match(shot()[1], other_dev, cfg["threshold"], [1.0], 1):
             raise StopBot("account active on another device")  # main loop clicks Confirm on the next pass
-        if healer.recover(why):
-            heals[0] = 0
-            return True
-        heals[0] += 1
-        if heals[0] >= cfg.get("max_heals", 3):
-            raise StopBot(f"self-heal failed {heals[0]} times in a row")
+        attempts = max(3, int(cfg.get("max_heals", 3)))
+        delays = (5, 15, 30)
+        for i in range(attempts):
+            check_stop()
+            label = why if i == 0 else f"{why} (retry {i + 1}/{attempts})"
+            if healer.recover(label):
+                heals[0] = 0
+                return True
+            heals[0] += 1
+            wait = delays[min(i, len(delays) - 1)]
+            log(f"  self-heal failed (try {i + 1}/{attempts}) - retry in {wait}s (stamina remains, not stopping)")
+            sleep(wait)
+        log(f"  self-heal failed {attempts} times - backing off 60s and continuing (will not stop while stamina remains)")
+        sleep(60)
+        heals[0] = 0
         return False
 
     def invasion_search():
@@ -648,8 +669,9 @@ def main():
     def search_tap():
         """In-game Events > Zombie Invasion > Search, then tap the zombie it jumped to.
         Returns True (tapped), 'retry' (loop again) or 'stop'."""
-        if not ensure_stamina():
-            return "stop"
+        r_st = ensure_stamina()
+        if r_st == "waited":
+            return "waited"
         found_z = invasion_search()
         if not found_z:
             log("Couldn't reach Events > Zombie Invasion > Search")
@@ -713,7 +735,8 @@ def main():
         then the self-healer. True when the map is showing."""
         stats.state("recovering", why)
         stats.row("recover", "", "", stam[0], stam[0], why)
-        for i in range(8):
+        reconnect_tries = 0
+        for i in range(12):
             check_stop()
             # Re-place and raise the game before heal clicks, so a chat window on top
             # cannot hide the Events/Base HUD and make this look like an unknown screen.
@@ -759,9 +782,11 @@ def main():
             if RECONNECT.search(text):
                 btn = [t for t in toks if re.fullmatch(r"(reconnect|retry|try again|confirm|ok)", t[2].strip(), re.I)]
                 if btn:
-                    log(f"  connection dialog -> '{btn[0][2]}'")
+                    reconnect_tries += 1
+                    wait = 5 * min(reconnect_tries, 4)  # 5, 10, 15, 20s backoff, at least 3 tries
+                    log(f"  connection dialog -> '{btn[0][2]}' (try {reconnect_tries}, wait {wait}s)")
                     winio.click(rr[0] + int(btn[0][0]), rr[1] + int(btn[0][1]))
-                    sleep(5)
+                    sleep(wait)
                     continue
             if winio.press_escape():
                 sleep(1.0)
@@ -829,290 +854,340 @@ def main():
         while attacks < max_attacks:
             check_stop()
             try:
-                place.ensure_placed(hwnd, cfg, log=None)
-            except Exception:
-                pass
-            if winio.is_hung(hwnd):
-                hung_since[0] = hung_since[0] or time.time()
-                if time.time() - hung_since[0] > cfg.get("hung_restart_seconds", 90):
-                    open(os.path.join(HERE, "RESTART_GAME"), "w").close()
-                    raise StopBot("game window is not responding - asking the runner to restart the game")
-                sleep(5)
-                continue
-            hung_since[0] = None
-            if time.time() - last_ok[0] > cfg.get("no_progress_heal", 1200):
-                last_ok[0] = time.time()
-                get_to_map("no attack for a long time")
-            rect, screen = shot()
-            ox, oy = rect[0], rect[1]
-            H, W = screen.shape[:2]
-            if ctypes.windll.user32.GetForegroundWindow() != hwnd:  # something came in front of the game
-                winio.focus(hwnd)
+                try:
+                    place.ensure_placed(hwnd, cfg, log=None)
+                except Exception:
+                    pass
+                if winio.is_hung(hwnd):
+                    hung_since[0] = hung_since[0] or time.time()
+                    if time.time() - hung_since[0] > cfg.get("hung_restart_seconds", 90):
+                        open(os.path.join(HERE, "RESTART_GAME"), "w").close()
+                        raise StopBot("game window is not responding - asking the runner to restart the game")
+                    sleep(5)
+                    continue
+                hung_since[0] = None
+                if time.time() - last_ok[0] > cfg.get("no_progress_heal", 1200):
+                    last_ok[0] = time.time()
+                    get_to_map("no attack for a long time")
                 rect, screen = shot()
                 ox, oy = rect[0], rect[1]
-            if other_dev and match(screen, other_dev, cfg["threshold"], [1.0], 1):
-                cf = match(screen, confirm_red, cfg["threshold"], [1.0], 1)
-                if cf:  # you are playing elsewhere: the game's own Confirm closes it
-                    winio.click(ox + cf[0][1], oy + cf[0][2])
-                raise StopBot("account active on another device")
-            if stop_tpls and match(screen, stop_tpls, cfg["threshold"], scales, 1):
-                log("Stop screen seen (e.g. out of stamina). Ending.")
-                break
-            popup_open = bool(match(screen, steps[0][1], cfg["threshold"], scales, 1))
-            march_open = bool(match(screen, steps[-1][1], cfg["threshold"], scales, 1)) or bool(
-                get_stam and match(screen, get_stam, cfg["threshold"], [1.0], 1))
-            todo = steps[-1:] if march_open else steps  # March screen already open: only the last step is left
-            popup_open = popup_open or march_open
-            if mode != "search" and not popup_open and attack_tpls and match(screen, attack_tpls, cfg["threshold"], scales, 1):
-                popup_open, todo = True, fsteps  # a Goldie's popup (with Attack) is already open
-            if not popup_open:
-                if args.dry:
-                    ranked = finder.find(screen, cfg, near=find_near, far=find_far, use_vlm=None, log=log)
-                    finder.annotate(screen, ranked, os.path.join(HERE, "debug.png"))
-                    log(f"DRY: {len(ranked)} goldie(s) in view. Best one is green in debug.png. Nothing clicked.")
-                    return
-                st = classify(screen)
-                if st != "map":
-                    if not get_to_map(f"unexpected screen ({st})"):
-                        continue
+                H, W = screen.shape[:2]
+                if ctypes.windll.user32.GetForegroundWindow() != hwnd:  # something came in front of the game
+                    winio.focus(hwnd)
                     rect, screen = shot()
                     ox, oy = rect[0], rect[1]
-                q = read_queues(screen)
-                if q and qlast[0] is not None and time.time() - qlast[2] < 10 and q[0] < qlast[0]:
-                    q = (min(qlast[0], q[1]), q[1])  # the panel lags a moment behind the march just sent
-                if q:
-                    qlast[:] = [q[0], q[1], qlast[2]]
-                if q and q[0] >= q[1]:
-                    qw = queue_free_in(screen)
-                    log(f"All march queues busy ({q[0]}/{q[1]}) - waiting {qw}s")
-                    stats.state("waiting for a free march queue")
-                    stats.wait("queues", qw)
-                    sleep(qw)
-                    last_ok[0] = time.time()
-                    continue
-                r = ensure_stamina()
-                if r == "waited":
-                    continue
-                stats.state("looking for Goldies")
-                k, x, y, used, t0 = -1, -999, -999, None, time.time()
-                for strat in strategy_order:
-                    check_stop()
-                    S = stats.strat(strat)
-                    S["tries"] += 1
-                    if strat in ("find", "nearest"):
+                if other_dev and match(screen, other_dev, cfg["threshold"], [1.0], 1):
+                    cf = match(screen, confirm_red, cfg["threshold"], [1.0], 1)
+                    if cf:  # you are playing elsewhere: the game's own Confirm closes it
+                        winio.click(ox + cf[0][1], oy + cf[0][2])
+                    raise StopBot("account active on another device")
+                if stop_tpls and match(screen, stop_tpls, cfg["threshold"], scales, 1):
+                    cost = int(cfg.get("attack_cost", 10))
+                    if (stam[0] or 0) >= cost:
+                        log("Stop screen template matched, but stamina remains - recovering instead of ending")
+                        get_to_map("false stop screen")
+                        continue
+                    if not cfg.get("stop_when_out_of_stamina"):
+                        wait_for_stamina("stop screen (out of stamina)")
+                        continue
+                    log("Stop screen seen (e.g. out of stamina). Ending.")
+                    break
+                popup_open = bool(match(screen, steps[0][1], cfg["threshold"], scales, 1))
+                march_open = bool(match(screen, steps[-1][1], cfg["threshold"], scales, 1)) or bool(
+                    get_stam and match(screen, get_stam, cfg["threshold"], [1.0], 1))
+                todo = steps[-1:] if march_open else steps  # March screen already open: only the last step is left
+                popup_open = popup_open or march_open
+                if mode != "search" and not popup_open and attack_tpls and match(screen, attack_tpls, cfg["threshold"], scales, 1):
+                    popup_open, todo = True, fsteps  # a Goldie's popup (with Attack) is already open
+                if not popup_open:
+                    if args.dry:
+                        ranked = finder.find(screen, cfg, near=find_near, far=find_far, use_vlm=None, log=log)
+                        finder.annotate(screen, ranked, os.path.join(HERE, "debug.png"))
+                        log(f"DRY: {len(ranked)} goldie(s) in view. Best one is green in debug.png. Nothing clicked.")
+                        return
+                    st = classify(screen)
+                    if st != "map":
+                        if not get_to_map(f"unexpected screen ({st})"):
+                            continue
                         rect, screen = shot()
                         ox, oy = rect[0], rect[1]
-                        # look around the BASE: those Goldies are the shortest march, and march time is what limits
-                        # how fast queues come free. The base view is always the same, so remembered spots stay valid.
-                        hb = match(screen, home, cfg["threshold"], [1.0], 1) if (home and cfg.get("look_from_base", True)) else []
-                        if hb:
-                            winio.click(ox + hb[0][1], oy + hb[0][2])
-                            sleep(cfg.get("home_wait", 2.0))
-                            at_base[0] = True
-                            now_ = time.time()
-                            base_skips[:] = [e for e in base_skips if now_ - e[2] < cfg.get("skip_seconds", 240)]
-                            skip[:] = ([e for e in skip if e[0] != -3] + [(-3, bx_, by_, bt_) for bx_, by_, bt_ in base_skips]
-                                       + [(-3, bx_, by_, now_) for bx_, by_ in bad_base])
+                    q = read_queues(screen)
+                    if q and qlast[0] is not None and time.time() - qlast[2] < 10 and q[0] < qlast[0]:
+                        q = (min(qlast[0], q[1]), q[1])  # the panel lags a moment behind the march just sent
+                    if q:
+                        qlast[:] = [q[0], q[1], qlast[2]]
+                    if q and q[0] >= q[1]:
+                        qw = queue_free_in(screen)
+                        log(f"All march queues busy ({q[0]}/{q[1]}) - waiting {qw}s")
+                        stats.state("waiting for a free march queue")
+                        stats.wait("queues", qw)
+                        sleep(qw)
+                        last_ok[0] = time.time()
+                        continue
+                    r = ensure_stamina()
+                    if r == "waited":
+                        continue
+                    stats.state("looking for Goldies")
+                    k, x, y, used, t0 = -1, -999, -999, None, time.time()
+                    for strat in strategy_order:
+                        check_stop()
+                        S = stats.strat(strat)
+                        S["tries"] += 1
+                        if strat in ("find", "nearest"):
                             rect, screen = shot()
                             ox, oy = rect[0], rect[1]
-                        last_find[0] = screen
-                        ranked = finder.find(screen, {**cfg, "find_rank": "nearest" if strat == "nearest" else cfg.get("find_rank", "cluster")},
-                                             skip=recent_skips(-3), near=find_near, far=find_far, use_vlm=None, log=log)
-                        log(f"  [{strat}] view: {len(ranked)} goldie(s)")
-                        if ranked:
-                            best = ranked[0]
-                            k, x, y = -3, best["x"], best["y"]
-                            if at_base[0]:
-                                base_skips.append((x, y, time.time()))
-                            log(f"  [{strat}] Goldie at ({x},{y}) group of {best['size']} -> tap")
-                            winio.click(ox + x, oy + y)
-                            sleep(cfg["after_tap_wait"])
-                            used = strat
-                    elif strat == "search":
-                        rs = search_tap()
-                        if rs == "stop":
-                            raise StopBot("search stopped")
-                        if rs == "waited":
-                            used = "waited"
-                        elif rs is True:
-                            used = strat
-                    elif strat == "ring":
-                        rk = ring_scan()
-                        if rk:
-                            k, x, y = rk
-                            used = strat
-                    if used:
-                        break
-                if used == "waited":
-                    continue
-                if not used:
-                    log(f"No Goldie found with {'/'.join(strategy_order)} - looking again in {cfg['nothing_wait']}s")
-                    stats.wait("no goldies", cfg["nothing_wait"])
-                    stats.row("search", "no", "/".join(strategy_order), stam[0], stam[0], "no Goldie found")
-                    sleep(cfg["nothing_wait"])
-                    get_to_map("after a failed search")
-                    continue
-                S = stats.strat(used)
-                S["found"] += 1
-                todo = fsteps
-            else:
-                log("Zombie popup already open -> attack")
-                k, x, y, used, t0 = -1, -999, -999, None, time.time()
-
-            ok, failed_step = True, None
-            for s, t in todo:
-                if s == cfg["click_steps"][-1] and idle_tpl is not None and not cfg.get("skip_squad_pick"):
-                    good = None
-                    for px, py in idle_squads():
-                        winio.click(px, py)
-                        sleep(0.5)
-                        im = shot()[1]
-                        if unlikely and match(im, unlikely, cfg["threshold"], [1.0], 1):
-                            log("  squad says 'Unlikely to Win' - trying next")
-                            continue
-                        if cfg.get("ocr_power_check"):
-                            pw = power_check(im)
-                            if pw and pw[0] >= cfg.get("min_power_ratio", 1.5) * pw[1]:
-                                good = pw
+                            # look around the BASE: those Goldies are the shortest march, and march time is what limits
+                            # how fast queues come free. The base view is always the same, so remembered spots stay valid.
+                            hb = match(screen, home, cfg["threshold"], [1.0], 1) if (home and cfg.get("look_from_base", True)) else []
+                            if hb:
+                                winio.click(ox + hb[0][1], oy + hb[0][2])
+                                sleep(cfg.get("home_wait", 2.0))
+                                at_base[0] = True
+                                now_ = time.time()
+                                base_skips[:] = [e for e in base_skips if now_ - e[2] < cfg.get("skip_seconds", 240)]
+                                skip[:] = ([e for e in skip if e[0] != -3] + [(-3, bx_, by_, bt_) for bx_, by_, bt_ in base_skips]
+                                           + [(-3, bx_, by_, now_) for bx_, by_ in bad_base])
+                                rect, screen = shot()
+                                ox, oy = rect[0], rect[1]
+                            last_find[0] = screen
+                            ranked = finder.find(screen, {**cfg, "find_rank": "nearest" if strat == "nearest" else cfg.get("find_rank", "cluster")},
+                                                 skip=recent_skips(-3), near=find_near, far=find_far, use_vlm=None, log=log)
+                            log(f"  [{strat}] view: {len(ranked)} goldie(s)")
+                            if ranked:
+                                best = ranked[0]
+                                k, x, y = -3, best["x"], best["y"]
+                                if at_base[0]:
+                                    base_skips.append((x, y, time.time()))
+                                log(f"  [{strat}] Goldie at ({x},{y}) group of {best['size']} -> tap")
+                                winio.click(ox + x, oy + y)
+                                sleep(cfg["after_tap_wait"])
+                                used = strat
+                        elif strat == "search":
+                            rs = search_tap()
+                            if rs == "stop":
+                                log("Search could not continue - recovering and retrying (not stopping; stamina remains)")
+                                get_to_map("search stopped")
+                                used = "waited"
                                 break
-                            log(f"  squad too weak or unreadable {pw} - trying next")
-                        else:
-                            good = (1, 1)  # fast mode: not 'Unlikely to Win' = good enough
+                            if rs == "waited":
+                                used = "waited"
+                            elif rs is True:
+                                used = strat
+                        elif strat == "ring":
+                            rk = ring_scan()
+                            if rk:
+                                k, x, y = rk
+                                used = strat
+                        if used:
                             break
-                    if not good:
-                        log("  no idle squad strong enough - leaving March screen open, waiting for squads to return")
-                        ok, failed_step = False, "squad"
-                        break
-                    if good != (1, 1):
-                        log(f"  squad power {good[0]:,.0f} vs zombie {good[1]:,.0f}")
-                hit = None
-                deadline = time.time() + cfg["step_timeout"]
-                while time.time() < deadline:
-                    check_stop()
-                    rr, im = shot()
-                    hh = match(im, t, cfg["threshold"], scales, 1)
-                    if hh:
-                        hit = (rr[0] + hh[0][1], rr[1] + hh[0][2], hh[0][0])
-                        break
-                    gs = get_stam and match(im, get_stam, cfg["threshold"], [1.0], 1)
-                    if gs:  # out of stamina: March became 'Get Stamina' -> use items, then March comes back
-                        if cfg.get("stamina_refill", True):
-                            log("  'Get Stamina' shown - refilling from free items")
-                            winio.click(rr[0] + gs[0][1], rr[1] + gs[0][2])
-                            if refill_from_dialog():
-                                deadline = time.time() + cfg["step_timeout"]
-                                continue
-                        log("  out of stamina - backing out, will wait for it to grow back")
-                        stam[0] = 0
-                        hit = "stamina"
-                        break
-                    time.sleep(0.4)
-                if hit == "stamina":
-                    ok, failed_step = False, "stamina"
-                    get_to_map("out of stamina")
-                    break
-                if not hit:
-                    log(f"  '{s}' button not found")
-                    ok, failed_step = False, s
-                    if s != steps[0][0]:
-                        back_out()
-                    break
-                if s == steps[-1][0]:
-                    try:  # the March button shows the travel time (00:01:23): log it to compare strategies
-                        rr_, im_ = shot()
-                        bx, by = hit[0] - rr_[0], hit[1] - rr_[1]
-                        tt = " ".join(t[2] for t in ocr_tokens(im_, (max(0, bx - 90), by, bx + 90, by + 45)))
-                        mt = re.search(r"(\d{2}):(\d{2}):(\d{2})", tt)
-                        if mt and int(mt.group(1)) * 3600 + int(mt.group(2)) * 60 + int(mt.group(3)) <= 7200:
-                            secs = int(mt.group(1)) * 3600 + int(mt.group(2)) * 60 + int(mt.group(3))
-                            stats.d["march_seconds"].append(secs)
-                            if used:
-                                stats.strat(used).setdefault("march", []).append(secs)
-                            log(f"  march time {secs}s")
-                    except Exception:
-                        pass
-                winio.click(hit[0], hit[1])
-                log(f"  clicked '{s}' ({hit[2]:.2f})")
-                sleep(cfg["after_step_wait"])
-
-            if ok:
-                attacks += 1
-                be, bm = cfg.get("break_every", 0), cfg.get("break_minutes", 0)
-                if be and bm and attacks % be == 0:
-                    log(f"Break after {attacks} attacks: {bm} min")
-                    sleep(bm * 60 * random.uniform(0.8, 1.2))
-                    last_ok[0] = time.time()
-                if stam[0] is not None:
-                    stam[0] -= 10
-                if qlast[0] is not None:
-                    qlast[0] += 1
-                qlast[2] = time.time()
-                fails = squad_waits = 0
-                refills[1] = 0
-                last_ok[0] = time.time()
-                # after March the camera centres on the Goldie just attacked: move the remembered spots along with the
-                # camera, and don't send a second squad to the one now in the middle
-                amc = cfg.get("after_march_center", [0.5, 0.49])
-                cxs, cys = int(W * amc[0]), int(H * amc[1])
-                if k == -3 and x > -900:
-                    dx, dy = cxs - x, cys - y
-                    skip[:] = [(e[0], e[1] + dx, e[2] + dy, e[3]) if e[0] == -3 else e for e in skip]
-                else:
-                    skip[:] = [e for e in skip if e[0] != -3]
-                skip.append((-3, cxs, cys, time.time()))
-                at_base[0] = False
-                if used and used in stats.d["strategies"]:
+                    if used == "waited":
+                        continue
+                    if not used:
+                        log(f"No Goldie found with {'/'.join(strategy_order)} - looking again in {cfg['nothing_wait']}s")
+                        stats.wait("no goldies", cfg["nothing_wait"])
+                        stats.row("search", "no", "/".join(strategy_order), stam[0], stam[0], "no Goldie found")
+                        sleep(cfg["nothing_wait"])
+                        get_to_map("after a failed search")
+                        continue
                     S = stats.strat(used)
-                    S["attacks"] += 1
-                    S["seconds"] = round(S["seconds"] + time.time() - t0, 1)
-                stats.d["attacks"] = attacks
-                stats.d["stamina_used"] = attacks * int(cfg.get("attack_cost", 10))
-                stats.state("running", f"attack #{attacks} via {used or 'open popup'}")
-                stats.row("attack", "yes", used or "open popup", None if stam[0] is None else stam[0] + 10, stam[0],
-                          f"#{attacks} in {time.time() - t0:.1f}s")
-                log(f"Attack #{attacks} sent ({used or 'open popup'}, {time.time() - t0:.1f}s). Waiting {cfg['after_march_wait']}s")
-                sleep(cfg["after_march_wait"])
-            elif failed_step == "squad":  # not a failure: just wait for a strong squad to come home
-                squad_waits += 1
-                if squad_waits * cfg["busy_wait"] > cfg.get("max_squad_wait", 900):
-                    log("No strong squad came home in time")
-                    squad_waits = 0
-                    heal("waited too long on the March screen")
-                    continue
-                log(f"  waiting {cfg['busy_wait']}s for a squad to come home")
-                sleep(cfg["busy_wait"])
-            elif failed_step == "stamina":
-                continue
-            else:
-                fails += 1
-                if used and used in stats.d["strategies"]:
-                    stats.strat(used)["fails"] += 1
-                stats.save()
-                stats.row("failed", "maybe", used or "open popup", stam[0], stam[0], f"'{failed_step}' not found - skipped that spot")
-                if k == -3 and at_base[0] and failed_step == "attack":
-                    # tapped something that isn't a Goldie (e.g. a golden player base): never tap that spot of the
-                    # base view again this session, and keep the picture so the finder can be tuned
-                    bad_base.append((x, y))
-                    try:
-                        os.makedirs(os.path.join(HERE, "shots", "miss"), exist_ok=True)
-                        cv2.imwrite(os.path.join(HERE, "shots", "miss", time.strftime("m%m%d_%H%M%S") + f"_{x}_{y}.png"), last_find[0])
-                    except Exception:
-                        pass
-                get_to_map(f"'{failed_step}' step failed")
-                if fails >= cfg["max_fails"]:
-                    log(f"{fails} failures in a row")
-                    fails = 0
-                    heal("too many failures in a row")
-                if False:
-                    pass
+                    S["found"] += 1
+                    todo = fsteps
                 else:
-                    skip.append((k, x, y, time.time()))
+                    log("Zombie popup already open -> attack")
+                    k, x, y, used, t0 = -1, -999, -999, None, time.time()
+
+                ok, failed_step = True, None
+                for s, t in todo:
+                    if s == cfg["click_steps"][-1] and idle_tpl is not None and not cfg.get("skip_squad_pick"):
+                        good = None
+                        for px, py in idle_squads():
+                            winio.click(px, py)
+                            sleep(0.5)
+                            im = shot()[1]
+                            if unlikely and match(im, unlikely, cfg["threshold"], [1.0], 1):
+                                log("  squad says 'Unlikely to Win' - trying next")
+                                continue
+                            if cfg.get("ocr_power_check"):
+                                pw = power_check(im)
+                                if pw and pw[0] >= cfg.get("min_power_ratio", 1.5) * pw[1]:
+                                    good = pw
+                                    break
+                                log(f"  squad too weak or unreadable {pw} - trying next")
+                            else:
+                                good = (1, 1)  # fast mode: not 'Unlikely to Win' = good enough
+                                break
+                        if not good:
+                            log("  no idle squad strong enough - leaving March screen open, waiting for squads to return")
+                            ok, failed_step = False, "squad"
+                            break
+                        if good != (1, 1):
+                            log(f"  squad power {good[0]:,.0f} vs zombie {good[1]:,.0f}")
+                    hit = None
+                    deadline = time.time() + cfg["step_timeout"]
+                    while time.time() < deadline:
+                        check_stop()
+                        rr, im = shot()
+                        hh = match(im, t, cfg["threshold"], scales, 1)
+                        if hh:
+                            hit = (rr[0] + hh[0][1], rr[1] + hh[0][2], hh[0][0])
+                            break
+                        gs = get_stam and match(im, get_stam, cfg["threshold"], [1.0], 1)
+                        if gs:  # out of stamina: March became 'Get Stamina' -> use items, then March comes back
+                            if cfg.get("stamina_refill", True):
+                                log("  'Get Stamina' shown - refilling from free items")
+                                winio.click(rr[0] + gs[0][1], rr[1] + gs[0][2])
+                                if refill_from_dialog():
+                                    deadline = time.time() + cfg["step_timeout"]
+                                    continue
+                            log("  out of stamina - backing out, will wait for it to grow back")
+                            stam[0] = 0
+                            hit = "stamina"
+                            break
+                        time.sleep(0.4)
+                    if hit == "stamina":
+                        ok, failed_step = False, "stamina"
+                        get_to_map("out of stamina")
+                        break
+                    if not hit:
+                        # Retry failed taps at least 3 times with backoff before giving up on this Goldie.
+                        retried = False
+                        for attempt in range(1, 3):
+                            wait = 1.5 * attempt
+                            log(f"  '{s}' button not found (try {attempt}/3) - retry in {wait}s")
+                            sleep(wait)
+                            deadline = time.time() + cfg["step_timeout"]
+                            while time.time() < deadline:
+                                check_stop()
+                                rr, im = shot()
+                                hh = match(im, t, cfg["threshold"], scales, 1)
+                                if hh:
+                                    hit = (rr[0] + hh[0][1], rr[1] + hh[0][2], hh[0][0])
+                                    retried = True
+                                    log(f"  '{s}' button found on retry {attempt + 1}")
+                                    break
+                                time.sleep(0.4)
+                            if hit:
+                                break
+                        if not hit:
+                            log(f"  '{s}' button not found after 3 tries")
+                            ok, failed_step = False, s
+                            if s != steps[0][0]:
+                                back_out()
+                            break
+                        if retried and not hit:
+                            ok, failed_step = False, s
+                            break
+                    if s == steps[-1][0]:
+                        try:  # the March button shows the travel time (00:01:23): log it to compare strategies
+                            rr_, im_ = shot()
+                            bx, by = hit[0] - rr_[0], hit[1] - rr_[1]
+                            tt = " ".join(t[2] for t in ocr_tokens(im_, (max(0, bx - 90), by, bx + 90, by + 45)))
+                            mt = re.search(r"(\d{2}):(\d{2}):(\d{2})", tt)
+                            if mt and int(mt.group(1)) * 3600 + int(mt.group(2)) * 60 + int(mt.group(3)) <= 7200:
+                                secs = int(mt.group(1)) * 3600 + int(mt.group(2)) * 60 + int(mt.group(3))
+                                stats.d["march_seconds"].append(secs)
+                                if used:
+                                    stats.strat(used).setdefault("march", []).append(secs)
+                                log(f"  march time {secs}s")
+                        except Exception:
+                            pass
+                    winio.click(hit[0], hit[1])
+                    log(f"  clicked '{s}' ({hit[2]:.2f})")
+                    sleep(cfg["after_step_wait"])
+
+                if ok:
+                    attacks += 1
+                    be, bm = cfg.get("break_every", 0), cfg.get("break_minutes", 0)
+                    if be and bm and attacks % be == 0:
+                        log(f"Break after {attacks} attacks: {bm} min")
+                        sleep(bm * 60 * random.uniform(0.8, 1.2))
+                        last_ok[0] = time.time()
+                    if stam[0] is not None:
+                        stam[0] -= 10
+                    if qlast[0] is not None:
+                        qlast[0] += 1
+                    qlast[2] = time.time()
+                    fails = squad_waits = 0
+                    refills[1] = 0
+                    last_ok[0] = time.time()
+                    # after March the camera centres on the Goldie just attacked: move the remembered spots along with the
+                    # camera, and don't send a second squad to the one now in the middle
+                    amc = cfg.get("after_march_center", [0.5, 0.49])
+                    cxs, cys = int(W * amc[0]), int(H * amc[1])
+                    if k == -3 and x > -900:
+                        dx, dy = cxs - x, cys - y
+                        skip[:] = [(e[0], e[1] + dx, e[2] + dy, e[3]) if e[0] == -3 else e for e in skip]
+                    else:
+                        skip[:] = [e for e in skip if e[0] != -3]
+                    skip.append((-3, cxs, cys, time.time()))
+                    at_base[0] = False
+                    if used and used in stats.d["strategies"]:
+                        S = stats.strat(used)
+                        S["attacks"] += 1
+                        S["seconds"] = round(S["seconds"] + time.time() - t0, 1)
+                    stats.d["attacks"] = attacks
+                    stats.d["stamina_used"] = attacks * int(cfg.get("attack_cost", 10))
+                    stats.state("running", f"attack #{attacks} via {used or 'open popup'}")
+                    stats.row("attack", "yes", used or "open popup", None if stam[0] is None else stam[0] + 10, stam[0],
+                              f"#{attacks} in {time.time() - t0:.1f}s")
+                    log(f"Attack #{attacks} sent ({used or 'open popup'}, {time.time() - t0:.1f}s). Waiting {cfg['after_march_wait']}s")
+                    sleep(cfg["after_march_wait"])
+                elif failed_step == "squad":  # not a failure: just wait for a strong squad to come home
+                    squad_waits += 1
+                    if squad_waits * cfg["busy_wait"] > cfg.get("max_squad_wait", 900):
+                        log("No strong squad came home in time")
+                        squad_waits = 0
+                        heal("waited too long on the March screen")
+                        continue
+                    log(f"  waiting {cfg['busy_wait']}s for a squad to come home")
+                    sleep(cfg["busy_wait"])
+                elif failed_step == "stamina":
+                    continue
+                else:
+                    fails += 1
+                    if used and used in stats.d["strategies"]:
+                        stats.strat(used)["fails"] += 1
+                    stats.save()
+                    stats.row("failed", "maybe", used or "open popup", stam[0], stam[0], f"'{failed_step}' not found - skipped that spot")
+                    if k == -3 and at_base[0] and failed_step == "attack":
+                        # tapped something that isn't a Goldie (e.g. a golden player base): never tap that spot of the
+                        # base view again this session, and keep the picture so the finder can be tuned
+                        bad_base.append((x, y))
+                        try:
+                            os.makedirs(os.path.join(HERE, "shots", "miss"), exist_ok=True)
+                            cv2.imwrite(os.path.join(HERE, "shots", "miss", time.strftime("m%m%d_%H%M%S") + f"_{x}_{y}.png"), last_find[0])
+                        except Exception:
+                            pass
+                    get_to_map(f"'{failed_step}' step failed")
+                    if fails >= cfg["max_fails"]:
+                        log(f"{fails} failures in a row")
+                        fails = 0
+                        heal("too many failures in a row")
+                    if False:
+                        pass
+                    else:
+                        skip.append((k, x, y, time.time()))
+            except (winio.NotGameWindow, winio.InputStopped) as e:
+                if stopctl.should_stop() or isinstance(e, winio.InputStopped) and stopctl.should_stop():
+                    raise StopBot(stopctl.reason())
+                log(f"Click blocked: {e} - recovering and retrying (not stopping; stamina remains)")
+                try:
+                    get_to_map(str(e))
+                except StopBot:
+                    raise
+                except Exception as rec_e:
+                    log(f"  recover after blocked click failed: {rec_e}")
+                sleep(2)
+                continue
+    except stopctl.StopRequested as e:
+        log(f"Stopped: {e}")
+        stats.d["exit_reason"] = str(e)
     except StopBot as e:
         log(f"Stopped: {e}")
         stats.d["exit_reason"] = str(e)
     except winio.NotGameWindow as e:
-        log(f"Stopped: {e}")
-        stats.d["exit_reason"] = str(e)
+        log(f"Click blocked at shutdown edge: {e}")
+        stats.d["exit_reason"] = f"click blocked: {e}"
     except KeyboardInterrupt:
         log("Stopped: Ctrl+C")
         stats.d["exit_reason"] = "Ctrl+C"
