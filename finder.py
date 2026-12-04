@@ -222,6 +222,10 @@ def detect(screen, cfg=None, near=None, far=None, use_vlm=None, log=print):
         if cfg["find_min_gold"] and h["gold"] < cfg["find_min_gold"]:
             continue
         hits.append(h)
+    # The top HUD band (resources, buffs, power, chat/news banners) is UI chrome. A "goldie" there is a gold icon, or a
+    # zombie half hidden behind the bar, and the tap would land on the HUD instead of the zombie.
+    hud_y = cfg.get("hud_top_frac", 0.115) * H
+    hits = [h for h in hits if h["y"] >= hud_y]
     if cfg.get("find_color", True):
         for c in color_hits(screen, cfg):  # a template hit on the same Goldie is merged into the colour hit
             hits = [h for h in hits if abs(h["x"] - c["x"]) > c["w"] * 0.6 or abs(h["y"] - c["y"]) > c["h"] * 0.6]
@@ -234,7 +238,7 @@ def detect(screen, cfg=None, near=None, far=None, use_vlm=None, log=print):
             if not in_ignored(x, y, W, H, cfg["ignore_rects"]):
                 hits.append({"x": x, "y": y, "w": 60, "h": 60, "score": 0.5, "src": "vlm",
                              "gold": gold_share(screen, x, y, 60, 60)})
-    return hits
+    return [h for h in hits if h["y"] >= hud_y]
 
 
 def cluster(hits, W, frac=0.12):

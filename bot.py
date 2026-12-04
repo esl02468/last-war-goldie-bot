@@ -851,6 +851,7 @@ def main():
                 return k, b["x"], b["y"]
         return None
 
+    search_fails = [0]
     hung_since = [None]
     last_ok = [time.time()]  # watchdog: last attack / wave wait
     try:
@@ -976,6 +977,17 @@ def main():
                                 used = "waited"
                             elif rs is True:
                                 used = strat
+                                search_fails[0] = 0
+                            elif rs == "retry" and search_fails[0] < 2:
+                                # Search could not open (game still loading, or a popup was on top). The recovery just ran:
+                                # try Search again instead of blind-tapping something from the ring scan.
+                                search_fails[0] += 1
+                                log(f"  Search not ready - recovered, trying Search again ({search_fails[0]}/3)")
+                                sleep(2)
+                                used = "waited"
+                                break
+                            elif rs == "retry":
+                                search_fails[0] = 0
                         elif strat == "ring":
                             rk = ring_scan()
                             if rk:
@@ -1054,7 +1066,8 @@ def main():
                     if not hit:
                         # Retry failed taps at least 3 times with backoff before giving up on this Goldie.
                         retried = False
-                        for attempt in range(1, 3):
+                        n_tries = 3 if (s != "attack" or used not in ("find", "nearest", "ring")) else 2
+                        for attempt in range(1, n_tries):
                             wait = 1.5 * attempt
                             log(f"  '{s}' button not found (try {attempt}/3) - retry in {wait}s")
                             sleep(wait)
@@ -1072,7 +1085,7 @@ def main():
                             if hit:
                                 break
                         if not hit:
-                            log(f"  '{s}' button not found after 3 tries")
+                            log(f"  '{s}' button not found after {n_tries} tries")
                             ok, failed_step = False, s
                             if s != steps[0][0]:
                                 back_out()
@@ -1100,6 +1113,7 @@ def main():
 
                 if ok:
                     attacks += 1
+                    search_fails[0] = 0
                     be, bm = cfg.get("break_every", 0), cfg.get("break_minutes", 0)
                     if be and bm and attacks % be == 0:
                         log(f"Break after {attacks} attacks: {bm} min")
