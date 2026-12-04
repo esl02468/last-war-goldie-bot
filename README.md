@@ -144,7 +144,7 @@ run_until_empty.cmd             :: keep going until stamina AND free items are u
 
 ## Stop it
 
-**Press F12 to stop instantly.** It works even while the game has focus. The bot will not take the mouse back or auto-restart after a stop.
+**Press F12 to stop instantly.** It works even while the game has focus. The bot runs hidden (no black console); logs go to `bot.log`. The bot will not take the mouse back or auto-restart after a stop.
 
 Any one of these also works:
 - Click **Stop** or **Stop farming** in the control panel (this kills the bot process tree right away).

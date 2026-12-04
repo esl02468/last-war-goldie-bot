@@ -50,6 +50,11 @@ class InputStopped(Exception):
     pass
 
 
+# Nest count while the bot is moving/clicking, so a mid-path cursor is not treated as "you grabbed the mouse".
+MOVING = [0]
+LAST_MOVE_AT = [0.0]
+
+
 def _before_input():
     fn = STOP_CHECK[0]
     if fn:
@@ -65,6 +70,7 @@ def _send_mouse(flags, x=0, y=0):
     inp = INPUT(type=INPUT_MOUSE)
     inp.u.mi = MOUSEINPUT(ax, ay, 0, flags | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_MOVE, 0, None)
     user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+    LAST_SET[0] = (int(round(x)), int(round(y)))
 
 
 def _ease(t):  # smooth start and stop
@@ -104,17 +110,42 @@ def configure(cfg):
 LAST_SET = [None]  # where the bot last put the pointer (to notice when you grab the mouse)
 
 
+def _sync_last():
+    """Record where the pointer actually is after we moved it (SendInput can be a few pixels off)."""
+    pos = cursor_pos()
+    if pos:
+        LAST_SET[0] = (int(pos[0]), int(pos[1]))
+    LAST_MOVE_AT[0] = time.time()
+
+
+def _move_begin():
+    MOVING[0] += 1
+
+
+def _move_end():
+    _sync_last()
+    MOVING[0] = max(0, MOVING[0] - 1)
+
+
+def moving():
+    return MOVING[0] > 0
+
+
 def move(x, y, dur=None):
     _before_input()
-    LAST_SET[0] = (int(x), int(y))
-    if MODE["mouse"] == "jump":  # no path at all: the pointer is placed on the target
+    _move_begin()
+    try:
+        if MODE["mouse"] == "jump":  # no path at all: the pointer is placed on the target
+            _send_mouse(0, x, y)
+            return
+        x0, y0 = cursor_pos() or (x, y)
+        if dur is None:
+            dur = min(0.3, 0.1 + math.hypot(x - x0, y - y0) / 5000) * random.uniform(0.85, 1.15)
+        _path(x0, y0, x, y, dur / MODE["speed"])
         _send_mouse(0, x, y)
-        return
-    x0, y0 = cursor_pos() or (x, y)
-    if dur is None:
-        dur = min(0.3, 0.1 + math.hypot(x - x0, y - y0) / 5000) * random.uniform(0.85, 1.15)
-    _path(x0, y0, x, y, dur / MODE["speed"])
-    _send_mouse(0, x, y)
+    finally:
+        LAST_SET[0] = (int(x), int(y))
+        _move_end()
 
 
 TARGET = None  # game hwnd; when set, never press the mouse on any other window (e.g. trading/RDP windows)
@@ -152,30 +183,39 @@ def _guard(x, y):
 
 def click(x, y, hold=None, jitter=None):
     _before_input()
+    _move_begin()
     jitter = MODE["jitter"] if jitter is None else min(jitter, MODE["jitter"])
     x += random.randint(-jitter, jitter)
     y += random.randint(-jitter, jitter)
     _guard(x, y)
     move(x, y)
     time.sleep(random.uniform(0.04, 0.09))  # settle before pressing
-    _send_mouse(MOUSEEVENTF_LEFTDOWN, x, y)
-    time.sleep(hold if hold is not None else random.uniform(0.05, 0.12))
-    _send_mouse(MOUSEEVENTF_LEFTUP, x, y)
+    try:
+        _send_mouse(MOUSEEVENTF_LEFTDOWN, x, y)
+        time.sleep(hold if hold is not None else random.uniform(0.05, 0.12))
+        _send_mouse(MOUSEEVENTF_LEFTUP, x, y)
+    finally:
+        LAST_SET[0] = (int(x), int(y))
+        _move_end()
 
 
 def drag(x1, y1, x2, y2, dur=None):
     _before_input()
-    _guard(x1, y1)
-    _guard(x2, y2)
-    move(x1, y1)
-    time.sleep(random.uniform(0.08, 0.15))
-    _send_mouse(MOUSEEVENTF_LEFTDOWN, x1, y1)
-    time.sleep(random.uniform(0.2, 0.3))  # press-and-hold so the game registers a map drag, not a tap
-    _path(x1, y1, x2, y2, dur or random.uniform(0.8, 1.1))
-    _send_mouse(0, x2, y2)
-    time.sleep(random.uniform(0.15, 0.25))  # hold still before release so the map doesn't fling
-    _send_mouse(MOUSEEVENTF_LEFTUP, x2, y2)
-    LAST_SET[0] = (int(x2), int(y2))
+    _move_begin()
+    try:
+        _guard(x1, y1)
+        _guard(x2, y2)
+        move(x1, y1)
+        time.sleep(random.uniform(0.08, 0.15))
+        _send_mouse(MOUSEEVENTF_LEFTDOWN, x1, y1)
+        time.sleep(random.uniform(0.2, 0.3))  # press-and-hold so the game registers a map drag, not a tap
+        _path(x1, y1, x2, y2, dur or random.uniform(0.8, 1.1))
+        _send_mouse(0, x2, y2)
+        time.sleep(random.uniform(0.15, 0.25))  # hold still before release so the map doesn't fling
+        _send_mouse(MOUSEEVENTF_LEFTUP, x2, y2)
+        LAST_SET[0] = (int(x2), int(y2))
+    finally:
+        _move_end()
 
 
 def press_escape():

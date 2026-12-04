@@ -174,7 +174,7 @@ def start_farm(log=None, dismiss=True):
     if hwnd is None:
         return info
     stopctl.clear_stop()
-    py = _venv_python()
+    py = _venv_pythonw()
     runner = os.path.join(HERE, "runner.py")
     flags = CREATE_NO_WINDOW if os.name == "nt" else 0
     subprocess.Popen([py, runner, "--until-empty"], cwd=HERE, creationflags=flags)

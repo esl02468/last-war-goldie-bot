@@ -1,9 +1,20 @@
-@echo off
-cd /d "%~dp0"
-if not exist venv\Scripts\python.exe (echo Run install.cmd first. & pause & exit /b 1)
-if not exist config.json copy config.example.json config.json >nul
-if exist STOP del STOP
-echo Stop any time: press F12 (instant, even while the game has focus), move the mouse to the TOP-LEFT corner, press Ctrl+C here, or create a file named STOP in this folder.
-echo Moving the mouse yourself just PAUSES the bot; it carries on after you leave the mouse alone for a while. After a stop it will not take the mouse back.
-venv\Scripts\python.exe runner.py %*
-pause
+@echo off
+cd /d "%~dp0"
+if not exist venv\Scripts\pythonw.exe if not exist venv\Scripts\python.exe (
+  echo Run install.cmd first.
+  pause
+  exit /b 1
+)
+if not exist config.json copy config.example.json config.json >nul
+if exist STOP del STOP
+rem Hidden by default: no black console. Logs go to bot.log. Press F12 to stop instantly.
+if exist "%~dp0_run_hidden.vbs" (
+  wscript //nologo "%~dp0_run_hidden.vbs" runner.py %*
+  exit /b 0
+)
+rem Fallback: minimized console if the hidden launcher is missing.
+if exist venv\Scripts\pythonw.exe (
+  start "" venv\Scripts\pythonw.exe runner.py %*
+) else (
+  start "" /min venv\Scripts\python.exe runner.py %*
+)

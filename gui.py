@@ -17,6 +17,19 @@ STOP = os.path.join(HERE, "STOP")
 LOG = os.path.join(HERE, "bot.log")
 NOFLAGS = 0x08000000 if os.name == "nt" else 0
 
+
+def _bot_python():
+    """pythonw so Start / Farm does not open a black console. F12 still works."""
+    for cand in (
+        os.path.join(HERE, "venv", "Scripts", "pythonw.exe"),
+        sys.executable[:-10] + "pythonw.exe" if sys.executable.lower().endswith("python.exe") else "",
+        sys.executable,
+    ):
+        if cand and os.path.exists(cand):
+            return cand
+    return sys.executable
+
+
 # Dark palette
 BG = "#13151a"
 PANEL = "#1b1e26"
@@ -404,7 +417,7 @@ class App(tk.Tk):
         if stopctl.recently_stopped(8):
             return messagebox.showinfo("Just stopped", "It just stopped. Click Start again if you really want to run it.")
         stopctl.clear_stop()
-        args = [sys.executable, os.path.join(HERE, "bot.py"), "--dry"] if dry else [sys.executable, os.path.join(HERE, "runner.py")]
+        args = [_bot_python(), os.path.join(HERE, "bot.py"), "--dry"] if dry else [_bot_python(), os.path.join(HERE, "runner.py")]
         self.proc = subprocess.Popen(args, cwd=HERE, creationflags=NOFLAGS)
         self.set_status("Running (test)" if dry else "Running", WARN if dry else GOOD)
         self._sync_farm()

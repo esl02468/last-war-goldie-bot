@@ -92,8 +92,17 @@ class SourceContractTests(unittest.TestCase):
         gui = self._src("gui.py")
         self.assertIn("stopctl.hard_stop", farm)
         self.assertIn("recently_stopped", farm)
+        self.assertIn("_venv_pythonw()", farm)
         self.assertIn("stopctl.hard_stop", gui)
         self.assertIn("F12", gui)
+        self.assertIn("_bot_python", gui)
+
+    def test_mouse_pause_not_in_input_path(self):
+        bot = self._src("bot.py")
+        win = self._src("winio.py")
+        self.assertIn("user_mouse=False", bot)
+        self.assertIn("def moving(", win)
+        self.assertIn("def check_stop(user_mouse=True)", bot)
 
     def test_bot_has_retry_and_f12_and_no_early_stop(self):
         src = self._src("bot.py")

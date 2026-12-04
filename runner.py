@@ -16,6 +16,17 @@ import time
 import stopctl
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def child_python():
+    """Prefer pythonw so the bot has no console window. F12 still works."""
+    exe = sys.executable
+    if exe.lower().endswith("python.exe"):
+        w = exe[:-10] + "pythonw.exe"
+        if os.path.exists(w):
+            return w
+    return exe
+
 STOP = os.path.join(HERE, "STOP")
 LOG = os.path.join(HERE, "bot.log")
 STATS = os.path.join(HERE, "stats.json")
@@ -99,7 +110,7 @@ def main():
                 continue
             if not sleep_unless_stop(60):  # let it finish loading
                 break
-        rc = subprocess.call([sys.executable, os.path.join(HERE, "bot.py")] + sys.argv[1:], cwd=HERE)
+        rc = subprocess.call([child_python(), os.path.join(HERE, "bot.py")] + sys.argv[1:], cwd=HERE)
         try:
             st = json.load(open(STATS, encoding="utf-8"))
         except Exception:

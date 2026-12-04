@@ -194,15 +194,15 @@ def _wait_for_user():
         c = winio.cursor_pos()
         if c and c[0] <= 2 and c[1] <= 2:
             raise StopBot(f"mouse in top-left corner {c}")
-        if os.path.exists(STOP_FILE):
-            raise StopBot("STOP file present")
+        if stopctl.should_stop() or os.path.exists(STOP_FILE):
+            raise StopBot(stopctl.reason() if stopctl.should_stop() else "STOP file present")
         if c != last:
             last, still = c, time.time()
     winio.LAST_SET[0] = None
     log("Mouse left alone - continuing")
 
 
-def check_stop():
+def check_stop(user_mouse=True):
     if stopctl.should_stop():
         raise StopBot(stopctl.reason() if stopctl._flag.is_set() else "STOP file present")
     if DEADLINE[0] and time.time() > DEADLINE[0]:
@@ -218,9 +218,12 @@ def check_stop():
         raise StopBot(f"mouse in top-left corner {c}")
     if os.path.exists(STOP_FILE):
         raise StopBot("STOP file present")
-    ls = winio.LAST_SET[0]
-    if USER_PAUSE[0] and ls and c and abs(c[0] - ls[0]) + abs(c[1] - ls[1]) > 60:
-        _wait_for_user()
+    # During the bot's own mouse path the cursor is mid-move; that is not you grabbing the mouse.
+    if (user_mouse and not winio.moving() and USER_PAUSE[0]
+            and (time.time() - winio.LAST_MOVE_AT[0]) > 0.5):
+        ls = winio.LAST_SET[0]
+        if ls and c and abs(c[0] - ls[0]) + abs(c[1] - ls[1]) > 60:
+            _wait_for_user()
 
 
 PAUSE_VAR = [0.0]   # config "pause_variance" (0-1): every wait is stretched by a random 0..N share, so the rhythm is not metronomic
@@ -249,7 +252,7 @@ def main():
     ap.add_argument("--skip-center",action="store_true", help="don't attack the zombie in the middle of the screen")
     args = ap.parse_args()
     stopctl.install_hotkey()
-    winio.set_stop_check(check_stop)
+    winio.set_stop_check(lambda: check_stop(user_mouse=False))
     cfg = load_cfg()
     mode = "ring" if args.ring else "find" if args.find else "search" if args.search else cfg.get("mode", "auto")
     if mode not in ("auto", "find", "nearest", "search", "ring"):
