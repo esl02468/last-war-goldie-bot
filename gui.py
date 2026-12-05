@@ -1,9 +1,13 @@
 """Last War goldie bot - control panel. Edits config.json (every other key is kept), starts/stops the bot, shows the log.
 Run: python gui.py   (tkinter only, no extra packages)"""
+import ctypes
 import json
 import os
+import queue
 import subprocess
 import sys
+import threading
+import time
 import tkinter as tk
 
 import farm
@@ -28,6 +32,24 @@ def _bot_python():
         if cand and os.path.exists(cand):
             return cand
     return sys.executable
+
+
+def _pid_alive(pid):
+    """Cheap liveness check (no PowerShell): True while the process still runs."""
+    if os.name != "nt":
+        return True
+    try:
+        h = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            ok = ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(code))
+            return bool(ok) and code.value == 259  # STILL_ACTIVE
+        finally:
+            ctypes.windll.kernel32.CloseHandle(h)
+    except Exception:
+        return True
 
 
 # Dark palette
@@ -147,6 +169,14 @@ class App(tk.Tk):
         self.proc = None
         self.vars = {}
         self.cfg = load()
+        try:  # sit beside the game window, not on top of it (the bot keeps raising the game, which hid the panel)
+            cp = self.cfg.get("client_pos") or [80, 80]
+            cs = self.cfg.get("client_size") or [1326, 831]
+            px, py_ = int(cp[0] + cs[0] + 40), int(cp[1])
+            if px + 820 <= self.winfo_screenwidth() and py_ + 720 <= self.winfo_screenheight():
+                self.geometry(f"820x720+{px}+{py_}")
+        except Exception:
+            pass
 
         self._init_style()
         self._build_header()
@@ -159,7 +189,85 @@ class App(tk.Tk):
             stopctl.install_hotkey()
         except Exception:
             pass
-        self.after(1200, self.tick)
+        # Nothing slow may run on the Tk thread (the panel froze when it launched PowerShell every tick).
+        # A background thread keeps `snap` fresh; the UI only reads it. Button actions run in threads and
+        # hand results back through a queue that the UI thread drains every 100 ms.
+        self._q = queue.Queue()
+        self._busy = False
+        self._hold = (None, 0.0)  # (running?, until): show the clicked state at once, before the poller catches up
+        self._closing = False
+        self._last_log = None
+        self.snap = {"running": False, "paused": False, "stats": {}, "log": "",
+                     "live": {"attacks": 0, "stamina_now": None, "state": "", "last": "", "running": False, "paused": False}}
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+        threading.Thread(target=self._poll_loop, name="goldie-poll", daemon=True).start()
+        self.after(100, self._pump)
+        self.after(300, self.tick)
+
+    def _on_close(self):
+        self._closing = True
+        self.destroy()
+
+    # ---- background work (never blocks the Tk thread) -------------------
+    def _poll_loop(self):
+        known, full_at = [], 0.0
+        while not self._closing:
+            try:
+                now = time.time()
+                if known and now - full_at < 20 and all(_pid_alive(p) for p in known):
+                    pids = known  # still the same bot processes: no need to list every process again
+                else:
+                    pids = farm.farming_pids()
+                    full_at = now
+                known = list(pids)
+                running = bool(pids)
+                paused = farm.is_paused(running=True) if running else False
+                live = farm.live_stats(running=running, paused=paused)
+                try:
+                    with open(os.path.join(HERE, "stats.json"), encoding="utf-8") as f:
+                        stats = json.load(f)
+                except Exception:
+                    stats = {}
+                lines = farm.tail_lines(LOG, 10)
+                self.snap = {"running": running, "paused": paused, "live": live, "stats": stats,
+                             "log": "\n".join(lines) + ("\n" if lines else "")}
+            except Exception:
+                pass
+            time.sleep(2.0)
+
+    def _note(self, msg):
+        try:
+            with open(LOG, "a", encoding="utf-8") as f:
+                f.write(time.strftime("%H:%M:%S ") + msg + "\n")
+        except OSError:
+            pass
+
+    def _bg(self, work, done=None):
+        """Run work() in a thread; call done(result) on the UI thread afterwards."""
+        def run():
+            try:
+                res = work()
+            except Exception as e:  # noqa: BLE001
+                res = e
+            if done:
+                self._q.put(lambda: done(res))
+        threading.Thread(target=run, daemon=True).start()
+
+    def _pump(self):
+        try:
+            while True:
+                self._q.get_nowait()()
+        except queue.Empty:
+            pass
+        except Exception:
+            pass
+        self.after(100, self._pump)
+
+    def _is_running(self):
+        hold, until = self._hold
+        if hold is not None and time.time() < until:
+            return hold
+        return bool(self.snap["running"]) or bool(self.proc and self.proc.poll() is None)
 
     # ---- styling -------------------------------------------------------
     def _init_style(self):
@@ -373,26 +481,38 @@ class App(tk.Tk):
         return True
 
     def toggle_farm(self):
-        """One-button Farm until empty / Stop farming. Places the game window first."""
-        if farm.is_running() or (self.proc and self.proc.poll() is None):
-            farm.stop_farm()
-            self.proc = None
-            self.set_status("Stopping...", WARN)
-            self._sync_farm()
+        """One-button Farm until empty / Stop farming. Places the game window first (in a thread)."""
+        if self._busy:
             return
+        if self._is_running():
+            return self.stop()
         if not self.save():
             return
-        err = farm.start_farm(log=lambda m: self.set_status(m, WARN))
-        if err:
-            messagebox.showerror("Can't start farming", err)
-            self.set_status(err, STOPC)
-        else:
-            self.set_status("Farming until free stamina is used up", GOOD)
+        self._busy = True
+        self._hold = (True, time.time() + 12)
+        self.set_status("Starting...", WARN)
         self._sync_farm()
 
+        def work():
+            return farm.start_farm(log=lambda m: self._q.put(lambda m=m: self.set_status(m, WARN)))
+
+        def done(err):
+            self._busy = False
+            if isinstance(err, Exception):
+                err = f"{type(err).__name__}: {err}"
+            if err:
+                self._hold = (None, 0.0)
+                self.set_status(err, STOPC)
+                messagebox.showerror("Can't start farming", err)
+            else:
+                self.set_status("Farming until free stamina is used up", GOOD)
+            self._sync_farm()
+
+        self._bg(work, done)
+
     def _sync_farm(self):
-        running = farm.is_running() or (self.proc and self.proc.poll() is None)
-        paused = farm.is_paused() if running else False
+        running = self._is_running()
+        paused = bool(self.snap["paused"]) and running and self._hold[0] is None
         if paused:
             self.farm_btn.set_text("Stop farming")
             self.farm_btn.recolor(STOPC, "#ec6a60")
@@ -402,23 +522,26 @@ class App(tk.Tk):
             self.farm_btn.set_text("Stop farming")
             self.farm_btn.recolor(STOPC, "#ec6a60")
             self.farm_btn.config(fg="#ffffff")
+            if self.status.cget("text").startswith(("Stopped", "Paused", "Stop sent")):
+                self.set_status("Farming", GOOD)
         else:
+            if self.status.cget("text").startswith(("Farming", "Running", "Paused")):
+                self.set_status("Stopped (F12 or Stop also work anytime)", MUTED)
             self.farm_btn.set_text("Farm until empty")
             self.farm_btn.recolor("#e0b13a", "#f0c75a")
             self.farm_btn.config(fg="#2a1a00")
 
     def start(self, dry):
-        if self.proc and self.proc.poll() is None:
-            return messagebox.showinfo("Running", "The bot is already running.")
-        if farm.is_running():
-            return messagebox.showinfo("Running", "The bot is already farming. Click Stop farming first.")
+        if self._is_running():
+            return messagebox.showinfo("Running", "The bot is already running. Click Stop first.")
         if not self.save():
             return
         if stopctl.recently_stopped(8):
             return messagebox.showinfo("Just stopped", "It just stopped. Click Start again if you really want to run it.")
         stopctl.clear_stop()
         args = [_bot_python(), os.path.join(HERE, "bot.py"), "--dry"] if dry else [_bot_python(), os.path.join(HERE, "runner.py")]
-        self.proc = subprocess.Popen(args, cwd=HERE, creationflags=NOFLAGS)
+        self.proc = subprocess.Popen(args, cwd=HERE, creationflags=NOFLAGS)  # returns at once
+        self._hold = (True, time.time() + 12)
         self.set_status("Running (test)" if dry else "Running", WARN if dry else GOOD)
         self._sync_farm()
 
@@ -473,22 +596,40 @@ class App(tk.Tk):
         self.after(800, done)
 
     def stop(self):
-        stopctl.hard_stop("Stop button")
+        """Stop at once: the STOP file is written right here (the bot sees it before its next click), then the
+        process tree is killed in a thread so the panel never waits on taskkill."""
+        stopctl.request_stop("Stop button")
+        self._note("[gui] Stop clicked")
+        t_click = time.time()
         self.proc = None
-        self.set_status("Stopped (F12 or Stop also work anytime)", MUTED)
+        self._hold = (False, time.time() + 10)
+        self.set_status("Stopping...", WARN)
         self._sync_farm()
+
+        def work():
+            return stopctl.hard_stop("Stop button", timeout=20)
+
+        def done(ok):
+            self._hold = (False, time.time() + 3)
+            self._note(f"[gui] Stop finished in {time.time() - t_click:.1f}s (everything stopped: {ok is True})")
+            if ok is True:
+                self.set_status("Stopped (F12 or Stop also work anytime)", MUTED)
+            else:
+                self.set_status("Stop sent, but something is still running - press F12 or Stop again", WARN)
+            self._sync_farm()
+
+        self._bg(work, done)
 
     def set_status(self, text, color):
         self.status.config(text=text, fg=color)
         self.dot.config(fg=color)
 
     def show_stats(self):
-        s = farm.live_stats()
-        try:
-            with open(os.path.join(HERE, "stats.json"), encoding="utf-8") as f:
-                d = json.load(f)
-        except Exception:
-            d = {}
+        s = dict(self.snap["live"])
+        d = self.snap["stats"]
+        hold, until = self._hold
+        if hold is not None and time.time() < until:
+            s["running"], s["paused"] = hold, False
         ms = d.get("march_seconds") or []
         avg = f"{sum(ms) / len(ms):.0f}s" if ms else "-"
         st = d.get("stamina_now") if d.get("stamina_now") is not None else s.get("stamina_now")
@@ -510,26 +651,28 @@ class App(tk.Tk):
                                  f"Now: {d.get('state', '')}   {d.get('last', '')}"))
 
     def tick(self):
-        self.show_stats()
+        """Runs on the Tk thread: only reads the snapshot the poller thread keeps fresh - no process or file waits."""
         try:
+            self.show_stats()
             self._sync_farm()
         except Exception:
             pass
         if self.proc and self.proc.poll() is not None:
-            if not farm.is_running():
+            if not self.snap["running"]:
                 self.set_status(f"Stopped (exit {self.proc.returncode})", MUTED)
             self.proc = None
         try:
-            with open(LOG, encoding="utf-8", errors="replace") as f:
-                lines = f.readlines()[-10:]
-            self.logbox.config(state="normal")
-            self.logbox.delete("1.0", "end")
-            self.logbox.insert("end", "".join(lines))
-            self.logbox.see("end")
-            self.logbox.config(state="disabled")
-        except OSError:
+            text = self.snap["log"]
+            if text != self._last_log:
+                self._last_log = text
+                self.logbox.config(state="normal")
+                self.logbox.delete("1.0", "end")
+                self.logbox.insert("end", text)
+                self.logbox.see("end")
+                self.logbox.config(state="disabled")
+        except Exception:
             pass
-        self.after(1200, self.tick)
+        self.after(1000, self.tick)
 
 
 if __name__ == "__main__":

@@ -110,15 +110,27 @@ def is_running():
     return bool(farming_pids())
 
 
-def is_paused():
-    """True when the latest log says the bot is waiting because the mouse moved."""
-    if not is_running() or not os.path.exists(LOG):
-        return False
+def tail_lines(path, n=30, nbytes=8192):
+    """Last n lines of a text file, reading only the end (bot.log grows without limit)."""
     try:
-        with open(LOG, encoding="utf-8", errors="replace") as f:
-            lines = f.readlines()[-30:]
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - nbytes))
+            data = f.read()
     except OSError:
+        return []
+    return data.decode("utf-8", errors="replace").splitlines()[-n:]
+
+
+def is_paused(running=None):
+    """True when the latest log says the bot is waiting because the mouse moved.
+    Pass running=... when you already know it (is_running() starts PowerShell, which is slow)."""
+    if running is None:
+        running = is_running()
+    if not running or not os.path.exists(LOG):
         return False
+    lines = tail_lines(LOG, 30)
     paused_at = None
     resumed_at = None
     for i, line in enumerate(lines):
@@ -129,15 +141,19 @@ def is_paused():
     return paused_at is not None and (resumed_at is None or resumed_at < paused_at)
 
 
-def live_stats():
+def live_stats(running=None, paused=None):
     """Dict with attacks, stamina_now, state, last, running, paused."""
+    if running is None:
+        running = is_running()
+    if paused is None:
+        paused = is_paused(running=running)
     d = {
         "attacks": 0,
         "stamina_now": None,
         "state": "",
         "last": "",
-        "running": is_running(),
-        "paused": is_paused(),
+        "running": running,
+        "paused": paused,
     }
     try:
         with open(STATS, encoding="utf-8") as f:

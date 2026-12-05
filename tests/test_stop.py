@@ -114,5 +114,73 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("120 cap", src)
 
 
+class GuiResponsiveTests(unittest.TestCase):
+    """The panel froze because the Tk thread launched PowerShell several times per tick. Keep it off that thread."""
+
+    def _src(self, name):
+        with open(os.path.join(HERE, name), encoding="utf-8") as f:
+            return f.read()
+
+    def test_tick_and_handlers_do_not_call_slow_helpers(self):
+        gui = self._src("gui.py")
+        for body_start in ("    def tick(self):", "    def show_stats(self):", "    def _sync_farm(self):",
+                           "    def toggle_farm(self):", "    def stop(self):", "    def start(self, dry):"):
+            a = gui.index(body_start)
+            b = gui.find("\n    def ", a + 10)
+            body = gui[a:] if b < 0 else gui[a:b]
+            self.assertNotIn("farm.is_running()", body, body_start)
+            self.assertNotIn("farm.live_stats(", body, body_start)
+            self.assertNotIn("check_output", body, body_start)
+            self.assertNotIn("readlines()", body, body_start)
+            self.assertNotIn("start_farm(", body.split("def work")[0], body_start)
+        self.assertIn("threading.Thread", gui)
+        self.assertIn("_poll_loop", gui)
+
+    def test_stop_kills_off_the_ui_thread_but_writes_stop_first(self):
+        gui = self._src("gui.py")
+        a = gui.index("    def stop(self):")
+        body = gui[a:gui.find("\n    def ", a + 10)]
+        self.assertLess(body.index("request_stop"), body.index("_bg("))
+        self.assertIn("hard_stop", body)
+
+    def test_farm_helpers_accept_known_state(self):
+        import farm
+        called = []
+        real = farm.is_running
+        farm.is_running = lambda: called.append(1) or True
+        try:
+            self.assertFalse(farm.is_paused(running=False))
+            d = farm.live_stats(running=True, paused=False)
+            self.assertTrue(d["running"])
+            self.assertEqual(called, [])
+        finally:
+            farm.is_running = real
+
+    def test_tail_lines_reads_only_the_end(self):
+        import farm
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "x.log")
+            with open(p, "w", encoding="utf-8") as f:
+                f.write("".join(f"line {i}\n" for i in range(5000)))
+            self.assertEqual(farm.tail_lines(p, 3)[-1], "line 4999")
+            self.assertEqual(len(farm.tail_lines(p, 3)), 3)
+
+
+class SmartBotContracts(unittest.TestCase):
+    def test_bot_logs_unexpected_errors_and_backs_off(self):
+        with open(os.path.join(HERE, "bot.py"), encoding="utf-8") as f:
+            src = f.read()
+        self.assertIn("Unexpected error #", src)
+        self.assertIn("game window closed", src)
+        self.assertIn("find_off_until", src)
+        self.assertIn("nothing_until", src)
+
+    def test_runner_does_not_give_up_after_game_restarts(self):
+        with open(os.path.join(HERE, "runner.py"), encoding="utf-8") as f:
+            src = f.read()
+        self.assertIn("not giving up", src)
+        self.assertNotIn("12 runs in a row without an attack - stopping", src)
+
+
 if __name__ == "__main__":
     unittest.main()

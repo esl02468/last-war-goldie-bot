@@ -408,6 +408,7 @@ def main():
     other_dev = load_templates("other_device")
     confirm_red = load_templates("confirm_red")
     refills = [0, 0]  # total this run, since last attack
+    nothing_until = [0.0]  # the Regain Stamina dialog showed nothing usable: don't reopen it every attack until then
 
     stam = [None]  # last read stamina; each attack takes 10, so only re-read when it gets low
 
@@ -489,6 +490,8 @@ def main():
             return True
         if not cfg.get("stamina_refill", True):
             return wait_for_stamina(f"stamina {st} and refills are off") if st < cost else True
+        if time.time() < nothing_until[0] and st >= cost:
+            return True  # looked a moment ago: nothing usable in the bag, enough to attack - don't spend ~8s on the dialog again
         log(f"Stamina {st} - refilling from free items")
         stats.state("refilling stamina")
         winio.click(rr[0] + sx, rr[1] + sy)
@@ -584,7 +587,9 @@ def main():
             winio.click(rr[0] + hh[0][1], rr[1] + hh[0][2])
             sleep(0.6)
         if not used:
+            nothing_until[0] = time.time() + 600
             if cur is not None and cur >= 10:
+                stam[0] = cur  # the dialog shows the real number (the HUD read can be off by 100): trust it from now on
                 return True
             log("No free stamina items left above the reserve (won't use gems/diamonds).")
             stam[0] = cur if cur is not None else 0
@@ -852,6 +857,9 @@ def main():
         return None
 
     search_fails = [0]
+    find_fails = [0]
+    find_off_until = [0.0]
+    crash_n = [0]
     hung_since = [None]
     last_ok = [time.time()]  # watchdog: last attack / wave wait
     try:
@@ -935,6 +943,8 @@ def main():
                     k, x, y, used, t0 = -1, -999, -999, None, time.time()
                     for strat in strategy_order:
                         check_stop()
+                        if strat in ("find", "nearest") and time.time() < find_off_until[0]:
+                            continue  # find keeps tapping non-Goldies right now: in-game Search is the reliable path
                         S = stats.strat(strat)
                         S["tries"] += 1
                         if strat in ("find", "nearest"):
@@ -1114,6 +1124,9 @@ def main():
                 if ok:
                     attacks += 1
                     search_fails[0] = 0
+                    crash_n[0] = 0
+                    if used in ("find", "nearest"):
+                        find_fails[0] = 0
                     be, bm = cfg.get("break_every", 0), cfg.get("break_minutes", 0)
                     if be and bm and attacks % be == 0:
                         log(f"Break after {attacks} attacks: {bm} min")
@@ -1164,6 +1177,12 @@ def main():
                     fails += 1
                     if used and used in stats.d["strategies"]:
                         stats.strat(used)["fails"] += 1
+                    if used in ("find", "nearest") and failed_step == "attack":
+                        find_fails[0] += 1
+                        if find_fails[0] >= 2:
+                            find_fails[0] = 0
+                            find_off_until[0] = time.time() + 1200
+                            log("  Find tapped things that were not Goldies twice - using the in-game Search only for 20 min")
                     stats.save()
                     stats.row("failed", "maybe", used or "open popup", stam[0], stam[0], f"'{failed_step}' not found - skipped that spot")
                     if k == -3 and at_base[0] and failed_step == "attack":
@@ -1187,6 +1206,8 @@ def main():
             except (winio.NotGameWindow, winio.InputStopped) as e:
                 if stopctl.should_stop() or isinstance(e, winio.InputStopped) and stopctl.should_stop():
                     raise StopBot(stopctl.reason())
+                if not ctypes.windll.user32.IsWindow(hwnd):
+                    raise StopBot("game window closed - the runner will start Last War again")
                 log(f"Click blocked: {e} - recovering and retrying (not stopping; stamina remains)")
                 try:
                     get_to_map(str(e))
@@ -1195,6 +1216,26 @@ def main():
                 except Exception as rec_e:
                     log(f"  recover after blocked click failed: {rec_e}")
                 sleep(2)
+                continue
+            except (StopBot, stopctl.StopRequested):
+                raise
+            except Exception as e:
+                import traceback
+                crash_n[0] += 1
+                log(f"Unexpected error #{crash_n[0]} (recovering): {e!r}")
+                for _ln in traceback.format_exc().rstrip().splitlines()[-6:]:
+                    log("    " + _ln)
+                if not ctypes.windll.user32.IsWindow(hwnd):
+                    raise StopBot("game window closed - the runner will start Last War again")
+                if crash_n[0] >= 6:
+                    raise StopBot(f"too many unexpected errors in a row ({e!r}) - the runner will restart the bot")
+                sleep(min(5 * crash_n[0], 30))
+                try:
+                    get_to_map("after an unexpected error")
+                except (StopBot, stopctl.StopRequested):
+                    raise
+                except Exception:
+                    pass
                 continue
     except stopctl.StopRequested as e:
         log(f"Stopped: {e}")

@@ -96,9 +96,14 @@ def main():
             time.sleep(10)
         if not game_up(title):
             lnk = shortcut(c)
-            if relaunches >= c.get("max_game_restarts", 3) or not lnk:
-                note("Game is closed and I can't (re)start it - stopping." + ("" if lnk else " Set game_shortcut in config.json."))
+            if not lnk:
+                note("Game is closed and I can't (re)start it - stopping. Set game_shortcut in config.json.")
                 break
+            if relaunches >= c.get("max_game_restarts", 3):
+                note(f"Game restarted {relaunches} times without an attack - waiting 10 min, then trying again (not giving up)")
+                if not sleep_unless_stop(600):
+                    break
+                relaunches = 0
             relaunches += 1
             note(f"Game is not running - starting it ({relaunches}/{c.get('max_game_restarts', 3)})")
             os.startfile(lnk)
@@ -120,9 +125,13 @@ def main():
             note(f"Bot ended: {reason}")
             break
         empty = 0 if sent > 0 else empty + 1
+        if sent > 0:
+            relaunches = 0
         if empty >= 12:
-            note("12 runs in a row without an attack - stopping")
-            break
+            note("12 runs in a row without an attack - waiting 10 min, then trying again (stamina may be out; not giving up)")
+            if not sleep_unless_stop(600):
+                break
+            empty = 6
         wait = delays[min(empty, len(delays) - 1)] if empty else 15
         note(f"Bot stopped ({reason}, {sent} attack(s)) - restarting in {wait}s")
         if not sleep_unless_stop(wait):
