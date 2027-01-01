@@ -67,6 +67,8 @@ def load_templates(prefix):
 def match(screen, templates, threshold, scales, max_hits=20):
     """Multi-scale template match. Returns [(score, cx, cy, w, h, name)] best first, overlaps removed."""
     hits = []
+    if finder.image_empty(screen):
+        return hits
     gray = cv2.cvtColor(screen, cv2.COLOR_BGR2GRAY)
     for name, tpl in templates:
         tg = cv2.cvtColor(tpl, cv2.COLOR_BGR2GRAY)
@@ -336,7 +338,16 @@ def main():
 
     def shot():
         rr = winio.client_rect(hwnd)
-        return rr, winio.grab(rr)
+        im = winio.grab(rr)
+        for _ in range(3):
+            if not finder.image_empty(im):
+                return rr, im
+            time.sleep(0.3)
+            rr = winio.client_rect(hwnd)
+            im = winio.grab(rr)
+        if not ctypes.windll.user32.IsWindow(hwnd):
+            raise StopBot("game window closed - the runner will start Last War again")
+        raise RuntimeError("empty screenshot")
 
     def back_out():
         """Close a popup/march screen WITHOUT Escape (Escape on the map = quit-game prompt)."""
@@ -475,12 +486,10 @@ def main():
         if not got:
             return True  # stamina number not visible (another screen) - check later
         st, sx, sy = got
-        if st > 120:
-            log(f"  stamina read {st} is above the 120 cap - treating as {st % 100} (misread)")
-            st = st % 100
-        if stam[0] is not None and st >= 100 and st > stam[0] + 15 and abs(st % 100 - stam[0]) <= 15:
-            log(f"  stamina read {st} but expected about {stam[0]} - the green bar read as a '1': using {st % 100}")
-            st = st % 100  # (attacks on a Goldie someone else already killed give the stamina back, so higher is OK)
+        fixed = finder.correct_stamina_read(st, stam[0])
+        if fixed != st:
+            log(f"  stamina read {st} but expected about {stam[0]} - the green bar read as a '1': using {fixed}")
+            st = fixed  # (attacks on a Goldie someone else already killed give the stamina back, so higher is OK)
         stam[0] = st
         stats.d["stamina_now"] = st
         log(f"  stamina {st}")
@@ -924,8 +933,7 @@ def main():
                         rect, screen = shot()
                         ox, oy = rect[0], rect[1]
                     q = read_queues(screen)
-                    if q and qlast[0] is not None and time.time() - qlast[2] < 10 and q[0] < qlast[0]:
-                        q = (min(qlast[0], q[1]), q[1])  # the panel lags a moment behind the march just sent
+                    q = finder.queues_full_despite_lag(q, qlast[0], qlast[1], qlast[2], time.time())
                     if q:
                         qlast[:] = [q[0], q[1], qlast[2]]
                     if q and q[0] >= q[1]:
@@ -1095,6 +1103,13 @@ def main():
                             if hit:
                                 break
                         if not hit:
+                            if s == "march":
+                                q_now = finder.queues_full_despite_lag(read_queues(shot()[1]), qlast[0], qlast[1], qlast[2], time.time())
+                                if q_now and q_now[0] >= q_now[1]:
+                                    log(f"  'march' button not shown because all march queues are busy ({q_now[0]}/{q_now[1]}) - waiting")
+                                    ok, failed_step = False, "queues"
+                                    back_out()
+                                    break
                             log(f"  '{s}' button not found after {n_tries} tries")
                             ok, failed_step = False, s
                             if s != steps[0][0]:
@@ -1173,6 +1188,13 @@ def main():
                     sleep(cfg["busy_wait"])
                 elif failed_step == "stamina":
                     continue
+                elif failed_step == "queues":
+                    qw = int(cfg.get("queue_wait", 20))
+                    log(f"All march queues busy - waiting {qw}s")
+                    stats.state("waiting for a free march queue")
+                    stats.wait("queues", qw)
+                    sleep(qw)
+                    continue
                 else:
                     fails += 1
                     if used and used in stats.d["strategies"]:
@@ -1227,6 +1249,8 @@ def main():
                     log("    " + _ln)
                 if not ctypes.windll.user32.IsWindow(hwnd):
                     raise StopBot("game window closed - the runner will start Last War again")
+                if "empty" in str(e).lower() or "screenshot" in str(e).lower():
+                    log("  empty screenshot while the game window is still open - retrying without restarting the game")
                 if crash_n[0] >= 6:
                     raise StopBot(f"too many unexpected errors in a row ({e!r}) - the runner will restart the bot")
                 sleep(min(5 * crash_n[0], 30))

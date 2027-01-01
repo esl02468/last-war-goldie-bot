@@ -111,7 +111,8 @@ class SourceContractTests(unittest.TestCase):
         self.assertTrue("stamina remains" in src.lower() or "not stopping" in src.lower())
         self.assertNotIn('raise StopBot("search stopped")', src)
         self.assertNotIn('raise StopBot("refilled 3 times without an attack', src)
-        self.assertIn("120 cap", src)
+        self.assertIn("correct_stamina_read", src)
+        self.assertNotIn("above the 120 cap", src)
 
 
 class GuiResponsiveTests(unittest.TestCase):

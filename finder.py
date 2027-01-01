@@ -144,6 +144,8 @@ def color_hits(screen, cfg):
     """Goldie finder that doesn't need exact pictures: Goldies throw lots of small bright-gold coins and crowns around
     them, so look for spots with many separate bright gold bits. Gold mines (yellow on grey), lumber crates (dark
     orange) and solid UI icons don't pass. Works at any window size."""
+    if image_empty(screen):
+        return []
     H, W = screen.shape[:2]
     hsv = cv2.cvtColor(screen, cv2.COLOR_BGR2HSV)
     lo, hi = cfg.get("color_hsv_lo", [10, 170, 215]), cfg.get("color_hsv_hi", [24, 255, 255])
@@ -196,6 +198,8 @@ def color_hits(screen, cfg):
 def detect(screen, cfg=None, near=None, far=None, use_vlm=None, log=print):
     """Return a list of detections [{x, y, w, h, score, src, gold}] for one screenshot (BGR array)."""
     cfg = {**DEFAULTS, **(cfg or {})}
+    if image_empty(screen):
+        return []
     near = load_templates("gold_zombie") if near is None else near
     far = load_templates("goldie_far") if far is None else far
     H, W = screen.shape[:2]
@@ -387,3 +391,47 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+def image_empty(im):
+    """True when a screenshot is missing or has no pixels."""
+    return im is None or getattr(im, "size", 0) == 0
+
+
+def correct_stamina_read(st, previous):
+    """Keep a real stamina value above 120.
+
+    The green bar is sometimes read as an extra leading 1 (37 -> 137). Drop that
+    leading 1 only when the previous reading is close to the last two digits.
+    Do not treat every value above 120 as a misread: 144, 229 and 405 can be real.
+    """
+    if (
+        previous is not None
+        and st >= 100
+        and st // 100 == 1
+        and st > previous + 15
+        and abs((st % 100) - previous) <= 15
+    ):
+        return st % 100
+    return st
+
+
+def queues_full_despite_lag(q, last_busy, last_total, last_time, now, lag_seconds=25):
+    """Adjust a march-queue reading when the panel lags or is hidden.
+
+    After a march the panel can still show the old count, and on the base view it
+    may not show at all. If the last march filled the queues recently, treat them
+    as full so the bot waits instead of opening Attack and missing March.
+    """
+    if last_busy is None or last_total is None:
+        return q
+    recent = (now - last_time) <= lag_seconds
+    if q is None:
+        if recent and last_busy >= last_total:
+            return (last_busy, last_total)
+        return None
+    busy, total = q
+    if recent and last_busy > busy:
+        busy = min(last_busy, total)
+    return (busy, total)
+
