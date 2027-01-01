@@ -117,6 +117,10 @@ def main():
                 break
         rc = subprocess.call([child_python(), os.path.join(HERE, "bot.py")] + sys.argv[1:], cwd=HERE)
         try:
+            subprocess.call([child_python(), os.path.join(HERE, "learn.py")], cwd=HERE)
+        except Exception as e:
+            note(f"Learning review failed: {e}")
+        try:
             st = json.load(open(STATS, encoding="utf-8"))
         except Exception:
             st = {}
