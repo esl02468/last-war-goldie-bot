@@ -291,6 +291,21 @@ def main():
         log(f"Couldn't place the game window: {e}")
         winio.focus(hwnd)
 
+    world_button = load_templates("world_button")
+
+    def leave_base_interior(why=""):
+        """The base interior has no Goldies and no Zombie Invasion search. WORLD goes to the world map."""
+        if not world_button:
+            return False
+        rr, im = shot()
+        hh = match(im, world_button, 0.8, [1.0], 1)
+        if not hh:
+            return False
+        log("On the base interior - clicking WORLD to reach the world map" + (f" ({why})" if why else ""))
+        winio.click(rr[0] + hh[0][1], rr[1] + hh[0][2])
+        sleep(2.2)
+        return True
+
     zombies = load_templates("gold_zombie")
     steps = [(s, load_templates(s)) for s in cfg["click_steps"]]
     stop_tpls = load_templates("stop_")  # e.g. stop_no_stamina.png -> bot ends when seen
@@ -948,6 +963,7 @@ def main():
                     if r == "waited":
                         continue
                     stats.state("looking for Goldies")
+                    leave_base_interior("before looking for Goldies")
                     k, x, y, used, t0 = -1, -999, -999, None, time.time()
                     for strat in strategy_order:
                         check_stop()
