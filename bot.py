@@ -23,6 +23,7 @@ import cv2
 import numpy as np
 
 import finder
+import chores
 import place
 import stopctl
 import winio
@@ -316,6 +317,11 @@ def main():
             sys.exit(f"Missing templates/{s}*.png. Run capture.cmd and save one named '{s}'.")
 
     scales = cfg["scales"]
+    if cfg.get("adapt_to_window_size", True):
+        factor = place.window_scale(hwnd)
+        scales = place.scaled_scales(scales, factor)
+        cfg["find_scales"] = place.scaled_scales(cfg.get("find_scales", scales), factor)
+        log(f"Window scale {factor:.2f} versus 1326-wide capture - matching templates for this size")
     idle_list = load_templates("squad_idle")
     idle_tpl = idle_list[0][1] if idle_list else None
     unlikely = load_templates("unlikely")
@@ -875,6 +881,61 @@ def main():
         stats.add("heals")
         return heal(why)
 
+
+    chore_last = [0.0]
+
+    def do_mundane_chores(queues_busy):
+        """Optional chores, only while marches are busy. Clicks only safe visible buttons."""
+        if not chores.should_run_chores(cfg, queues_busy):
+            return
+        if time.time() - chore_last[0] < float(cfg.get("chores_interval_seconds", 180)):
+            return
+        chore_last[0] = time.time()
+        rr, im = shot()
+        tokens = ocr_tokens(im)
+        text = " ".join(t[2] for t in tokens)
+        if re.search(r"active on a different device", text, re.I):
+            log("Chores skipped: account is active on a different device")
+            return
+        actions = chores.planned_actions(tokens, cfg)
+        opened_events = False
+        if not actions and cfg.get("collect_event_chests", False) and events_icon:
+            hh = match(im, events_icon, cfg["threshold"], scales, 1)
+            if hh:
+                opened_events = True
+                winio.click(rr[0] + hh[0][1], rr[1] + hh[0][2])
+                sleep(1.2)
+                rr, im = shot()
+                tokens = ocr_tokens(im)
+                for name, tok in chores.chests.event_tabs(tokens):
+                    if name == "arms_race" and not cfg.get("collect_arms_race_chests", True):
+                        continue
+                    if name == "vs" and not cfg.get("collect_vs_chests", True):
+                        continue
+                    winio.click(rr[0] + int(tok[0]), rr[1] + int(tok[1]))
+                    sleep(1.0)
+                    rr, im = shot()
+                    tokens = ocr_tokens(im)
+                    actions = chores.planned_actions(tokens, cfg)
+                    break
+        clicked = 0
+        for kind, tok in actions[:6]:
+            if chores.BUY.search(str(tok[2])):
+                continue
+            winio.click(rr[0] + int(tok[0]), rr[1] + int(tok[1]))
+            clicked += 1
+            sleep(0.6)
+        if back_arrow:
+            rr, im = shot()
+            back = match(im, back_arrow, cfg["threshold"], scales, 1)
+            if back and opened_events:
+                winio.click(rr[0] + back[0][1], rr[1] + back[0][2])
+                sleep(0.8)
+        if clicked:
+            log(f"Chores: clicked {clicked} safe visible action(s)")
+        else:
+            log("Chores: nothing safe and visible to do")
+
     qlast = [None, None, 0.0]  # busy, total, time of the last attack
 
     def read_queues(im):
@@ -999,6 +1060,7 @@ def main():
                     if q and q[0] >= q[1]:
                         qw = queue_free_in(screen)
                         log(f"All march queues busy ({q[0]}/{q[1]}) - waiting {qw}s")
+                        do_mundane_chores(True)
                         stats.state("waiting for a free march queue")
                         stats.wait("queues", qw)
                         sleep(qw)

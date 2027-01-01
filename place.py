@@ -73,18 +73,54 @@ def place_game(hwnd, pos, size):
     return winio.client_rect(hwnd)
 
 
-def ensure_placed(hwnd, cfg, log=None):
-    """If the window was moved, resized, covered or buried, put it back and raise it.
+REFERENCE_WIDTH = 1326
 
+
+def window_scale(hwnd, reference_width=REFERENCE_WIDTH):
+    """UI scale versus the 1326-wide window the templates were captured on."""
+    r = winio.client_rect(hwnd)
+    width = r[2] - r[0]
+    if width <= 0 or reference_width <= 0:
+        return 1.0
+    return width / float(reference_width)
+
+
+def scaled_scales(scales, factor):
+    """Stretch the configured match scales for the current window size."""
+    out = []
+    for s in scales:
+        for m in (0.92, 1.0, 1.08):
+            v = round(float(s) * float(factor) * m, 3)
+            if 0.35 <= v <= 3.5 and v not in out:
+                out.append(v)
+    return out or [round(float(factor), 3)]
+
+
+def ensure_placed(hwnd, cfg, log=None):
+    """Raise the game. Resize it only when adapt_to_window_size is off.
+
+    With adapt_to_window_size on (default), keep the current size, including
+    large windows and fullscreen, and match templates to that size.
     Returns True when something was changed.
     """
     pos, size = wanted(cfg)
-    geometry_off = winio.user32.IsIconic(hwnd) or not client_matches(hwnd, pos, size)
+    adapt = cfg.get("adapt_to_window_size", True)
+    iconic = bool(winio.user32.IsIconic(hwnd))
+    if adapt:
+        geometry_off = iconic
+    else:
+        geometry_off = iconic or not client_matches(hwnd, pos, size)
     covered = (not geometry_off) and hud_covered(hwnd)
     buried = winio.user32.GetForegroundWindow() != hwnd
     if not (geometry_off or covered or buried):
         return False
-    if geometry_off:
+    if geometry_off and adapt and iconic:
+        winio.user32.ShowWindow(hwnd, 9)  # SW_RESTORE, keep the size it had
+        time.sleep(0.35)
+        winio.focus(hwnd)
+        if log:
+            log("Restored the game window and kept its current size")
+    elif geometry_off:
         place_game(hwnd, pos, size)
         if log:
             log(f"Placed game window at {list(pos)} size {list(size)}")
@@ -113,15 +149,19 @@ def _best(im, tpls):
         return None
     gray = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY) if im.ndim == 3 else im
     best = None
+    factor = gray.shape[1] / float(REFERENCE_WIDTH) if gray.shape[1] else 1.0
+    scales = scaled_scales([1.0], factor)
     for name, tg in tpls:
-        g = cv2.cvtColor(tg, cv2.COLOR_BGR2GRAY) if tg.ndim == 3 else tg
-        if g.shape[0] >= gray.shape[0] or g.shape[1] >= gray.shape[1]:
-            continue
-        r = cv2.matchTemplate(gray, g, cv2.TM_CCOEFF_NORMED)
-        _, maxv, _, maxl = cv2.minMaxLoc(r)
-        hit = (float(maxv), maxl[0] + g.shape[1] // 2, maxl[1] + g.shape[0] // 2, name)
-        if best is None or hit[0] > best[0]:
-            best = hit
+        g0 = cv2.cvtColor(tg, cv2.COLOR_BGR2GRAY) if tg.ndim == 3 else tg
+        for s in scales:
+            g = cv2.resize(g0, None, fx=s, fy=s, interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
+            if g.shape[0] >= gray.shape[0] or g.shape[1] >= gray.shape[1] or g.shape[0] < 8 or g.shape[1] < 8:
+                continue
+            r = cv2.matchTemplate(gray, g, cv2.TM_CCOEFF_NORMED)
+            _, maxv, _, maxl = cv2.minMaxLoc(r)
+            hit = (float(maxv), maxl[0] + g.shape[1] // 2, maxl[1] + g.shape[0] // 2, name)
+            if best is None or hit[0] > best[0]:
+                best = hit
     return best
 
 
@@ -141,7 +181,8 @@ def _cancel_quit_if_open(hwnd, cfg, im, rect, log=None):
     if not hit or hit[0] < th:
         return im, False
     cx, cy = hit[1], hit[2]
-    cancel_x = cx - CANCEL_LEFT_OF_CONFIRM
+    factor = (rect[2] - rect[0]) / float(REFERENCE_WIDTH) if rect[2] > rect[0] else 1.0
+    cancel_x = cx - int(round(CANCEL_LEFT_OF_CONFIRM * factor))
     l, t, r, b = rect
     sx, sy = l + cancel_x, t + cy
     if not (l + 8 <= sx < r - 8 and t + 8 <= sy < b - 8):
