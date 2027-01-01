@@ -708,8 +708,8 @@ def main():
         if not found_z:
             log("Couldn't reach Events > Zombie Invasion > Search")
             get_to_map("couldn't reach Events > Zombie Invasion > Search")
-            if world_zombie_search():
-                return True
+            # Goldies only: do not fall back to world-map Search, which attacks regular zombies.
+            log("Zombie Invasion search unavailable - waiting to retry for Goldies, not attacking regular zombies")
             return "retry"
         if found_z is not True:  # seconds until the next wave
             log(f"No goldies left this wave - waiting {found_z // 60}m{found_z % 60:02d}s for the next wave")
