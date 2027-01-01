@@ -708,6 +708,8 @@ def main():
         if not found_z:
             log("Couldn't reach Events > Zombie Invasion > Search")
             get_to_map("couldn't reach Events > Zombie Invasion > Search")
+            if world_zombie_search():
+                return True
             return "retry"
         if found_z is not True:  # seconds until the next wave
             log(f"No goldies left this wave - waiting {found_z // 60}m{found_z % 60:02d}s for the next wave")
@@ -733,6 +735,49 @@ def main():
         winio.click(rr2[0] + int(Wr2 * tx), rr2[1] + int(Hr2 * ty))
         sleep(cfg["after_tap_wait"])
         return True
+
+    map_search_tpl = load_templates("map_search")
+
+    def world_zombie_search():
+        """When Events has no Zombie Invasion tab, use the world-map Search > Zombies panel.
+        That jumps to a normal zombie and opens its Attack popup. Does not spend gems."""
+        if not map_search_tpl:
+            return False
+        leave_base_interior("before world-map zombie search")
+        rr, im = shot()
+        # Events left open hides the world-map search icon.
+        if back_arrow and match(im, back_arrow, cfg["threshold"], scales, 1) and not match(im, map_search_tpl, 0.8, [1.0], 1):
+            hh = match(im, back_arrow, cfg["threshold"], scales, 1)
+            winio.click(rr[0] + hh[0][1], rr[1] + hh[0][2])
+            sleep(1.1)
+            rr, im = shot()
+        hh = match(im, map_search_tpl, 0.8, [1.0], 1)
+        if not hh:
+            log("  world-map search icon not found")
+            return False
+        winio.click(rr[0] + hh[0][1], rr[1] + hh[0][2])
+        sleep(1.4)
+        rr, im = shot()
+        toks = ocr_tokens(im)
+        zombies = [t for t in toks if t[2].strip().lower() == "zombies"]
+        if zombies:
+            winio.click(rr[0] + int(zombies[0][0]), rr[1] + int(zombies[0][1]))
+            sleep(0.8)
+            rr, im = shot()
+            toks = ocr_tokens(im)
+        searches = [t for t in toks if t[2].strip().lower() == "search"]
+        if not searches:
+            log("  world-map Search button not found")
+            return False
+        btn = max(searches, key=lambda t: t[1])
+        winio.click(rr[0] + int(btn[0]), rr[1] + int(btn[1]))
+        sleep(2.2)
+        rr, im = shot()
+        if attack_tpls and match(im, attack_tpls, cfg["threshold"], scales, 1):
+            log("World-map Search -> zombie popup with Attack")
+            return True
+        log("  world-map zombie search did not open Attack")
+        return False
 
     attack_tpls = load_templates("attack")
     fsteps = ([("attack", attack_tpls)] if attack_tpls and not any(n == "attack" for n, _ in steps) else []) + steps
