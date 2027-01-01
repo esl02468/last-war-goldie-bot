@@ -164,7 +164,7 @@
   "max_squad_wait": 600,
   "stop_at": null,
   "max_refills": 300,
-  "reserve_50": 50,
+  "reserve_50": 0,
   "client_pos": [
     80,
     80

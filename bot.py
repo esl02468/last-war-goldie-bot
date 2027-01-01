@@ -586,7 +586,7 @@ def main():
                     r50 = [t for t in dlg if t[2].replace(" ", "").startswith("50Stamina")]
                     own = [t for t in dlg if r50 and 0 < t[1] - r50[0][1] < 80 and t[2].replace(" ", "").lower().startswith("owned")]
                     m = own and re.search(r"(\d+)", own[0][2])
-                    if m and int(m.group(1)) <= cfg.get("reserve_50", 50):
+                    if m and int(m.group(1)) <= cfg.get("reserve_50", 0):
                         log(f"  50-stamina items down to {m.group(1)} - keeping the reserve")
                         continue
                 hit = btn_for(dlg, im, name)

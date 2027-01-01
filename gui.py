@@ -88,7 +88,7 @@ FIELDS = {
         ("stamina_floor", "Stamina to LEAVE in the bar (0 = use it all)", "int", 0, (0, 120), "The bot stops before an attack (10 each) would take stamina below this. Keep some for events or your own play."),
         ("refill_below", "Refill with items when stamina is below", "int", 20, (0, 120), "Ignored while the floor is above it - the floor wins and the bot stops instead."),
         ("fill_to", "Refill up to", "int", 110, (10, 120), "Target level when using items."),
-        ("reserve_50", "Keep this many 50-stamina items", "int", 50, (0, 999), "The bot never spends the last N."),
+        ("reserve_50", "Keep this many 50-stamina items", "int", 0, (0, 999), "The bot never spends the last N. 0 uses the 50-stamina items you own."),
         ("max_refills", "Max item refills per run", "int", 300, (0, 9999), "Safety cap. The bot never buys with diamonds."),
     ],
     "Human-like": [
