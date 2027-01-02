@@ -24,6 +24,7 @@ import numpy as np
 
 import finder
 import chores
+import event_schedule
 import place
 import stopctl
 import winio
@@ -882,10 +883,189 @@ def main():
         return heal(why)
 
 
+    chest_last = [None]
+    chest_errors = set()
     chore_last = [0.0]
+
+    def do_scheduled_chores(queues_busy):
+        """Schedule-aware chests; other chores keep their own interval."""
+        now = time.time()
+        decision = event_schedule.chest_decision(cfg, queues_busy, now, chest_last[0])
+        if decision.get("error") and decision["reason"] not in chest_errors:
+            chest_errors.add(decision["reason"])
+            log("Chores: " + decision["reason"])
+        do_chests = decision["action"] == "collect"
+        other_cfg = dict(cfg)
+        other_cfg["collect_event_chests"] = False
+        do_other = (chores.should_run_chores(other_cfg, queues_busy)
+                    and now - chore_last[0] >= float(cfg.get("chores_interval_seconds", 180)))
+        if not do_chests and not do_other:
+            return
+        if do_chests:
+            chest_last[0] = now
+        if do_other:
+            chore_last[0] = now
+
+        check_stop()
+        captured = [event_schedule.snapshot(time.time())["slot_start"]]
+        rr, im = shot()
+        tokens = ocr_tokens(im)
+
+        def blocked(toks):
+            return bool(re.search(r"active on a different device", " ".join(str(t[2]) for t in toks), re.I))
+
+        if blocked(tokens):
+            log("Chores skipped: account is active on a different device")
+            return
+
+        clicked = 0
+
+        def capture():
+            captured[0] = event_schedule.snapshot(time.time())["slot_start"]
+            rect_, image_ = shot()
+            return rect_, image_, ocr_tokens(image_)
+
+        def claim(actions):
+            nonlocal clicked
+            count = 0
+            seen = set()
+            for kind, tok in actions[:6]:
+                key = (int(tok[0]), int(tok[1]))
+                if key in seen or chores.BUY.search(str(tok[2])):
+                    continue
+                seen.add(key)
+                check_stop()
+                winio.click(rr[0] + int(tok[0]), rr[1] + int(tok[1]))
+                clicked += 1
+                count += 1
+                sleep(0.6)
+            return count
+
+        if do_other:
+            other_actions = chores.planned_actions(tokens, other_cfg)
+            if claim(other_actions):
+                rr, im, tokens = capture()
+                if blocked(tokens):
+                    log("Chores skipped: account is active on a different device")
+                    return
+
+        opened_events = False
+        stop_clicks = False
+
+        def claim_chests():
+            nonlocal rr, im, tokens, stop_clicks, clicked
+            if blocked(tokens):
+                stop_clicks = True
+                log("Chores skipped: account is active on a different device")
+                return
+            captured_slot = captured[0]
+            window = event_schedule.chest_decision(cfg, queues_busy, time.time())
+            if window["action"] != "collect":
+                return
+            seen = set()
+            first_count = 0
+            # A second look can find daily chests revealed by claiming phase chests.
+            for attempt in range(2):
+                actions = [a for a in chores.planned_actions(tokens, cfg) if a[0] == "event_chest"]
+                count = 0
+                for _, tok in actions[:6]:
+                    key = (int(tok[0]), int(tok[1]))
+                    if key in seen or chores.BUY.search(str(tok[2])):
+                        continue
+                    check_stop()
+                    if event_schedule.snapshot(time.time())["slot_start"] != captured_slot:
+                        log("Chores: chest check stopped because the Arms Race slot changed")
+                        chest_last[0] = None
+                        return
+                    seen.add(key)
+                    winio.click(rr[0] + int(tok[0]), rr[1] + int(tok[1]))
+                    clicked += 1
+                    count += 1
+                    sleep(0.6)
+                first_count += count
+                if not count:
+                    break
+                rr, im, tokens = capture()
+                if blocked(tokens):
+                    stop_clicks = True
+                    log("Chores skipped: account is active on a different device")
+                    return
+                if event_schedule.snapshot(time.time())["slot_start"] != captured_slot:
+                    chest_last[0] = None
+                    break
+            return first_count
+
+        if do_chests:
+            # Recheck timing after any other chores.
+            decision = event_schedule.chest_decision(cfg, queues_busy, time.time())
+            if decision["action"] == "collect":
+                s = event_schedule.snapshot(time.time())
+                log("Chores: scheduled chest check ({}); server {}; local {}".format(
+                    decision["reason"], s["server"].strftime("%Y-%m-%d %H:%M:%S %z"),
+                    s["local"].strftime("%Y-%m-%d %H:%M:%S %Z")))
+                hh = match(im, events_icon, cfg["threshold"], scales, 1) if events_icon else None
+                if hh:
+                    check_stop()
+                    opened_events = True
+                    winio.click(rr[0] + hh[0][1], rr[1] + hh[0][2])
+                    sleep(1.2)
+                    rr, im, tokens = capture()
+
+                if blocked(tokens):
+                    log("Chores skipped: account is active on a different device")
+                    return
+
+                if opened_events:
+                    visited = False
+                    for name in ("arms_race", "vs"):
+                        if name == "arms_race" and not cfg.get("collect_arms_race_chests", True):
+                            continue
+                        if name == "vs" and not cfg.get("collect_vs_chests", True):
+                            continue
+                        if stop_clicks:
+                            break
+                        current = event_schedule.chest_decision(cfg, queues_busy, time.time())
+                        if current["action"] != "collect":
+                            chest_last[0] = None
+                            break
+                        tab = next((tok for event, tok in chores.chests.event_tabs(tokens)
+                                    if event == name and not chores.BUY.search(str(tok[2]))), None)
+                        if tab is None:
+                            continue
+                        check_stop()
+                        winio.click(rr[0] + int(tab[0]), rr[1] + int(tab[1]))
+                        sleep(1.0)
+                        rr, im, tokens = capture()
+                        visited = True
+                        claim_chests()
+                    if not visited and not stop_clicks:
+                        claim_chests()
+                else:
+                    claim_chests()
+            else:
+                chest_last[0] = None
+
+        if stop_clicks:
+            return
+        if back_arrow and opened_events:
+            check_stop()
+            rr, im = shot()
+            back = match(im, back_arrow, cfg["threshold"], scales, 1)
+            if back:
+                winio.click(rr[0] + back[0][1], rr[1] + back[0][2])
+                sleep(0.8)
+        if clicked:
+            log(f"Chores: clicked {clicked} safe visible action(s)")
+        else:
+            log("Chores: nothing safe and visible to do")
 
     def do_mundane_chores(queues_busy):
         """Optional chores, only while marches are busy. Clicks only safe visible buttons."""
+        if (cfg.get("collect_event_chests", False) and cfg.get("chest_schedule_enabled", True)
+                and (cfg.get("collect_arms_race_chests", True) or cfg.get("collect_vs_chests", True))):
+            if not chores.should_run_chores(cfg, queues_busy):
+                return
+            return do_scheduled_chores(queues_busy)
         if not chores.should_run_chores(cfg, queues_busy):
             return
         if time.time() - chore_last[0] < float(cfg.get("chores_interval_seconds", 180)):

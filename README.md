@@ -194,3 +194,7 @@ Any one of these also works:
 ## License
 
 MIT, see `LICENSE`. Provided without warranty; see the disclaimer above.
+
+## Scheduled Arms Race and VS chests
+
+Optional chest collection can follow server time, daily reset, and Arms Race slots. It remains off by default. See [SCHEDULE.md](SCHEDULE.md) for settings and offline tests.

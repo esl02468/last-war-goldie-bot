@@ -26,6 +26,9 @@ PATTERNS = {
     "crash": re.compile(r"Traceback|game window closed", re.I),
     "self_heal_failed": re.compile(r"self-heal failed", re.I),
     "out_of_stamina": re.compile(r"out of stamina|No free stamina items left above the reserve", re.I),
+    "scheduled_chest_check": re.compile(r"Chores: scheduled chest check"),
+    "chest_schedule_error": re.compile(r"Chores: invalid chest schedule"),
+    "chest_slot_changed": re.compile(r"Chores: chest check stopped because the Arms Race slot changed"),
     "goldie_attack": re.compile(r"Attack #\d+ sent"),
     "invasion_goldie": re.compile(r"Searched -> nearest Invading Zombie"),
 }
@@ -79,6 +82,10 @@ def proposals(counts):
         out.append("Self-heal failed repeatedly. Review unknown-screen screenshots.")
     if counts["out_of_stamina"]:
         out.append("The run ended with no free stamina above the reserve. This is not a code failure, and gems must stay unused.")
+    if counts.get("chest_schedule_error"):
+        out.append("Chest collection was skipped because its schedule settings were invalid. Review the chest schedule settings while the bot is stopped.")
+    if counts.get("chest_slot_changed"):
+        out.append("A chest check crossed an Arms Race slot boundary. Consider starting the end-of-slot checks earlier.")
     if not out:
         out.append("No repeated failure stood out in the last run. No code change proposed.")
     return out
